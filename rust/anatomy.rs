@@ -116,6 +116,13 @@ pub const SHOULDER_FROM_CLAV_X: f32 = 0.130;
 pub const SHOULDER_FROM_CLAV_Y: f32 = -0.022;
 pub const SHOULDER_FROM_CLAV_Z: f32 = -0.008;
 pub const UPPER_ARM_LEN: f32 = 0.285;
+
+/// Brushed satin radius of the upper arm at a bone-local height.
+/// The lathe, the deltoid hem, and the bicep cuff all sit on this profile.
+pub fn upper_arm_satin_r(y: f32) -> f32 {
+    let t = clamp((-0.018 - y) / (UPPER_ARM_LEN - 0.028), 0.0, 1.0);
+    0.034 - 0.006 * t + 0.004 * (t * PI).sin()
+}
 pub const FOREARM_LEN: f32 = 0.258;
 
 /// Toe-cap hinge across the ball of the foot, in foot-bone space (floor at y = -ANKLE_Y).
@@ -1205,9 +1212,9 @@ fn build_abdomen_and_pelvis(m: &mut Mesh) {
     }
 }
 
-/// Sculpted draping deltoid cap wrapping smoothly onto brushed satin-silver inner biceps,
-/// contoured outer ceramic bicep cuff, machined elbow rotary yoke, tapered forearm gauntlet,
-/// and sleek articulated 5-finger hands.
+/// Sculpted deltoid that fairs onto the satin upper arm. The inner hem ends high so the
+/// medial arm stays metal; the front and outer skin continues to the elbow drum.
+/// Machined elbow rotary yoke, tapered forearm gauntlet, and articulated 5-finger hands.
 fn build_arms(m: &mut Mesh) {
     for (side, b_up, b_fo, b_ha, b_fg) in [
         (-1.0f32, B_UPPER_ARM_L, B_FOREARM_L, B_HAND_L, B_FINGERS_L),
@@ -1216,36 +1223,51 @@ fn build_arms(m: &mut Mesh) {
         // Brushed satin-aluminum inner upper arm cylinder (signature image-3.png look!)
         m.add_lathe(Vec3::ZERO, 36, 20, b_up, MAT_CHROME_SATIN, |t| {
             let y = -0.018 - t * (UPPER_ARM_LEN - 0.028);
-            let r = 0.034 - 0.006 * t + 0.004 * (t * PI).sin();
-            (r, y, 0.88, 0.08)
+            (upper_arm_satin_r(y), y, 0.88, 0.08)
         });
 
-        // Deltoid crown wraps the shoulder ball, then drapes down the outer arm.
-        // The crown is a centered spherical cap that stops a few millimetres short of
-        // a point. Collapsing every meridian onto an offset pole made a spike.
-        m.add_lofted_shell(40, 28, b_up, MAT_PORCELAIN, true, true, |th, v| {
+        // Deltoid crown wraps the shoulder ball, then fairs onto the satin cylinder.
+        // The crown stops a few millimetres short of a point: collapsing every meridian
+        // onto an offset pole made a spike. The hem used to pinch to an 8 mm ring inside
+        // the metal and close with a cap, and a separate cuff then started under that lip.
+        // The inner hem now ends high, on the satin. Front and outer porcelain continues
+        // as one skin down to the elbow drum, so the mid-arm has no second edge.
+        m.add_lofted_shell(44, 40, b_up, MAT_PORCELAIN, true, false, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
-            let outer_bias = (sx * side).max(0.0);
+            let medial = (-sx * side).max(0.0);
             const CAP: f32 = 0.30;
-            let (vb, k, y) = if v < CAP {
+            if v < CAP {
                 let ang = (1.0 - v / CAP) * 1.45;
-                (0.0, ang.cos(), 0.008 + 0.034 * ang.sin())
-            } else {
-                let vb = (v - CAP) / (1.0 - CAP);
-                let y_bot = -0.072 - 0.056 * outer_bias;
-                (vb, 1.0, 0.008 + vb * (y_bot - 0.008))
-            };
-            let section = (1.0 - vb).powf(0.72);
-            let rx = (0.008 + 0.050 * section) * k;
-            let rz = (0.007 + 0.046 * section) * k;
-            let x = sx * rx + side * 0.006 * k * section;
-            let seam = if v < CAP {
+                let k = ang.cos();
+                let y = 0.008 + 0.034 * ang.sin();
+                let rx = 0.058 * k;
+                let rz = 0.053 * k;
+                let x = sx * rx + side * 0.006 * k;
+                return (Vec3::new(x, y, cz * rz), 0.96, 0.0);
+            }
+            let vb = (v - CAP) / (1.0 - CAP);
+            // medial^2 is flat at the front and back, so the hem height does not crease there.
+            // Inner hem ends under the armpit. Front and outer skin runs to the elbow drum.
+            let y_bot = -0.250 + 0.180 * medial * medial;
+            let y = 0.008 + vb * (y_bot - 0.008);
+            // Bulge follows the old short drape, so the shoulder hub at y=-0.018 stays
+            // proud of the porcelain. Past that, the surface is the satin skin.
+            let vb_shape = clamp((0.008 - y) / 0.136, 0.0, 1.0);
+            let section = (1.0 - vb_shape).powf(0.72);
+            let rx_s = 0.008 + 0.050 * section;
+            let rz_s = 0.007 + 0.046 * section;
+            let land = upper_arm_satin_r(y) + 0.0016;
+            let fair = smoothstep(-0.022, -0.062, y);
+            let rx = (rx_s + (land - rx_s) * fair).max(land);
+            let rz = (rz_s + (land - rz_s) * fair).max(land);
+            let x = sx * rx + side * 0.006 * section * (1.0 - fair);
+            let seam = if fair > 0.85 {
                 0.0
             } else {
-                (gauss(vb, 0.55, 0.03) * 0.48).max(gauss(cz.abs(), 0.0, 0.045) * 0.30)
+                (gauss(vb, 0.40, 0.035) * 0.42).max(gauss(cz.abs(), 0.0, 0.045) * 0.22 * (1.0 - fair))
             };
-            (Vec3::new(x, y, cz * rz), clamp(0.96 - 0.16 * seam, 0.48, 1.0), seam)
+            (Vec3::new(x, y, cz * rz), clamp(0.96 - 0.14 * seam, 0.55, 1.0), seam)
         });
 
         // Outer circular machined shoulder bearing hub flush on deltoid
@@ -1285,21 +1307,6 @@ fn build_arms(m: &mut Mesh) {
             b_up,
             0.0,
         );
-
-        // Sleek curved wrap-around porcelain bicep sleeve hugging the satin upper arm cylinder
-        m.add_lofted_shell(32, 18, b_up, MAT_PORCELAIN, true, true, |th, v| {
-            let y = -0.094 - v * 0.136;
-            let taper_end = (v * PI).sin().max(0.0).powf(0.32);
-            let r_inner = 0.0328 - 0.0055 * v + 0.0036 * (v * PI).sin();
-            let half_t = 0.0028 * taper_end + 0.0008;
-            let r = (r_inner + half_t) + th.sin() * half_t;
-            // Smooth closed 216-deg crescent wrapping tightly around lateral/rear outer bicep
-            let arc = th.cos() * 0.60 * PI;
-            let x = side * (r * arc.cos() + 0.002);
-            let z = r * arc.sin() * 0.96;
-            let seam = if v < 0.07 || v > 0.93 { 0.68 } else { gauss(th.sin().abs(), 0.0, 0.16) * 0.58 };
-            (Vec3::new(x, y, z), 0.94 - 0.14 * seam, seam)
-        });
 
         // Exposed machined elbow rotary drum + dual concentric satin bearing caps
         let elbow_y = -UPPER_ARM_LEN;

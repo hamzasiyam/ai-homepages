@@ -356,4 +356,53 @@ mod tests {
             }
         }
     }
+
+    /// The deltoid hem must lie on the satin upper arm. A ring that pinches to a few
+    /// millimetres and closes with a cap reads as a hard lip in close-up.
+    #[test]
+    fn deltoid_hem_sits_on_the_satin_arm() {
+        let eng = unsafe { Box::from_raw(engine_create()) };
+        for (side, bone) in [(-1.0f32, anatomy::B_UPPER_ARM_L), (1.0, anatomy::B_UPPER_ARM_R)] {
+            let mut medial: Vec<(f32, f32, f32)> = Vec::new();
+            let mut buried = 0u32;
+            each_vert(&eng, |v| {
+                if (v[10] - bone as f32).abs() > 0.1 || (v[8] - mesh::MAT_PORCELAIN).abs() > 0.1 {
+                    return;
+                }
+                let radial = (v[0] * v[0] + v[2] * v[2]).sqrt();
+                let satin = anatomy::upper_arm_satin_r(v[1]);
+                if v[1] < -0.01 && v[1] > -0.27 && radial < satin - 0.012 {
+                    buried += 1;
+                }
+                // Medial meridian only. Front and outer porcelain continues to the elbow,
+                // so the lowest porcelain on the arm is not this hem.
+                if v[2].abs() > 0.010 || side * v[0] > -0.020 || v[1] > 0.0 || radial < 0.012 {
+                    return;
+                }
+                medial.push((v[1], radial, v[4].abs()));
+            });
+            assert!(buried == 0, "upper arm {bone} has {buried} porcelain verts buried in the satin");
+            let ymin = medial.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+            assert!(ymin < -0.055, "medial deltoid {bone} does not drape: ymin {ymin}");
+            assert!(ymin > -0.11, "medial deltoid {bone} covers the inner satin: ymin {ymin}");
+            let mut n = 0u32;
+            let mut worst_gap = 0.0f32;
+            let mut worst_ny = 0.0f32;
+            for (y, radial, ny) in &medial {
+                if *y > ymin + 0.012 {
+                    continue;
+                }
+                n += 1;
+                let gap = *radial - anatomy::upper_arm_satin_r(*y);
+                worst_gap = worst_gap.max((gap - 0.0016).abs());
+                worst_ny = worst_ny.max(*ny);
+            }
+            assert!(n > 12, "medial hem {bone} sample {n}");
+            assert!(
+                worst_gap < 0.0025,
+                "medial hem {bone} misses the satin by {worst_gap} m ({n} verts)"
+            );
+            assert!(worst_ny < 0.45, "medial hem {bone} is a lip: |ny| {worst_ny}");
+        }
+    }
 }
