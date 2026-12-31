@@ -76,8 +76,8 @@ pub const HEAD_OFF: Vec3 = Vec3::new(0.0, 0.044, 0.007);
 
 pub const EYE_LOCAL_X: f32 = 0.0315;
 pub const EYE_LOCAL_Y: f32 = 0.083;
-pub const EYE_LOCAL_Z: f32 = 0.0680;
-pub const EYE_RADIUS: f32 = 0.0124;
+pub const EYE_LOCAL_Z: f32 = 0.0652;
+pub const EYE_RADIUS: f32 = 0.0120;
 
 pub const EAR_LOCAL_X: f32 = 0.066;
 pub const EAR_LOCAL_Y: f32 = 0.076;
@@ -257,38 +257,38 @@ fn build_head(m: &mut Mesh) {
             y += 0.024 * jaw_line;
             z += 0.008 * jaw_line;
 
-            // Circular ear cutaway test (slightly smaller than outer bevel collar -> zero sawtooth gaps!)
+            // Circular ear cutaway slightly tighter than ceramic bevel ring -> zero sawtooth gap
             let ear_dy = y - EAR_LOCAL_Y;
             let ear_dz = z - EAR_LOCAL_Z;
             let ear_r = (ear_dy * ear_dy + ear_dz * ear_dz).sqrt();
             let on_side = x0.abs() > 0.36;
-            if on_side && ear_r < 0.0415 {
+            if on_side && ear_r < 0.0392 {
                 skip_vert[j * cols + i] = true;
             }
             // Tightly open front eye aperture cleanly framed by sculpted eyelids
-            if z0 > 0.65 && orb_d < 0.28 {
+            if z0 > 0.65 && orb_d < 0.25 {
                 skip_vert[j * cols + i] = true;
             }
 
-            // Silky-smooth hairline porcelain panel seams (wide enough to avoid quad stippling)
+            // Ultra-delicate porcelain panel seams (smooth ceramic continuity, zero stippling)
             let mut seam = 0.0f32;
             if y > 0.130 && z0 > -0.85 {
-                seam = seam.max(gauss(ax, 0.0, 0.0022) * smoothstep(0.130, 0.150, y) * 0.68);
+                seam = seam.max(gauss(ax, 0.0, 0.0028) * smoothstep(0.130, 0.150, y) * 0.42);
             }
-            seam = seam.max(gauss(y, 0.150 - 0.024 * ax / 0.068, 0.0024) * smoothstep(-0.2, 0.8, z0) * 0.72);
+            seam = seam.max(gauss(y, 0.150 - 0.024 * ax / 0.068, 0.0030) * smoothstep(-0.2, 0.8, z0) * 0.40);
             let jaw_seam_y = 0.056 - (z - 0.032) * 0.78;
             if ax > 0.022 && z > -0.015 && z < 0.075 {
-                seam = seam.max(gauss(y, jaw_seam_y, 0.0024) * smoothstep(0.024, 0.044, ax) * 0.78);
+                seam = seam.max(gauss(y, jaw_seam_y, 0.0032) * smoothstep(0.024, 0.044, ax) * 0.48);
             }
             if y > 0.018 && y < 0.070 && z > 0.048 {
-                seam = seam.max(gauss(ax, 0.037, 0.0022) * 0.70);
+                seam = seam.max(gauss(ax, 0.037, 0.0028) * 0.38);
             }
             if z < -0.012 {
-                seam = seam.max(gauss(y, 0.114 + z * 0.42, 0.0024) * 0.74);
-                seam = seam.max(gauss(ax, 0.031, 0.0022) * smoothstep(0.04, 0.14, y) * 0.65);
+                seam = seam.max(gauss(y, 0.114 + z * 0.42, 0.0030) * 0.44);
+                seam = seam.max(gauss(ax, 0.031, 0.0028) * smoothstep(0.04, 0.14, y) * 0.36);
             }
-            seam = seam.max(gauss(orb_d.sqrt(), 1.04, 0.075) * smoothstep(0.6, 0.92, z0) * 0.58);
-            seam = seam.max(lip_seam * 1.15);
+            seam = seam.max(gauss(orb_d.sqrt(), 1.04, 0.085) * smoothstep(0.6, 0.92, z0) * 0.36);
+            seam = seam.max(lip_seam * 1.05);
 
             if seam > 0.03 {
                 let d_in = 0.00075 * seam;
@@ -330,20 +330,31 @@ fn build_head(m: &mut Mesh) {
     for side in [-1.0f32, 1.0] {
         let ear_c = Vec3::new(side * (EAR_LOCAL_X - 0.004), EAR_LOCAL_Y, EAR_LOCAL_Z);
         let ax = Vec3::new(side, 0.0, 0.0);
-        // Wide chamfered ceramic collar fully masks grid edge -> razor-sharp circular hub!
-        m.add_ring_axis(ear_c, ax, 0.0405, 0.0585, 0.024, 64, MAT_PORCELAIN, 0.96, B_HEAD, 0.14);
-        // Inner stepped dark titanium stator gasket ring
+        // Sleek chamfered ceramic collar + thicker dark anodized gasket -> razor-perfect circle!
         m.add_ring_axis(
-            ear_c.add(Vec3::new(side * 0.0018, 0.0, 0.0)),
+            ear_c.add(Vec3::new(side * 0.001, 0.0, 0.0)),
             ax,
-            0.0398,
-            0.0442,
+            0.0410,
+            0.0558,
             0.022,
             64,
-            MAT_GRAPHITE_MATTE,
-            0.40,
+            MAT_PORCELAIN,
+            0.96,
             B_HEAD,
-            0.60,
+            0.12,
+        );
+        // Inner stepped dark titanium stator gasket ring fully covers curved skull edge
+        m.add_ring_axis(
+            ear_c.add(Vec3::new(side * 0.0022, 0.0, 0.0)),
+            ax,
+            0.0386,
+            0.0452,
+            0.032,
+            64,
+            MAT_GRAPHITE_MATTE,
+            0.38,
+            B_HEAD,
+            0.55,
         );
         // 8 recessed hex bolts around ceramic collar
         for k in 0..8 {
@@ -655,21 +666,20 @@ fn build_thorax(m: &mut Mesh) {
             // Slight neck scoop
             let y_adj = y - 0.018 * smoothstep(0.84, 1.0, v) * smoothstep(0.0, 0.85, cz);
 
-            // Razor-crisp hairline ceramic panel seams (image-3!)
+            // Delicate museum-grade hairline ceramic panel seams (image-3!)
             let mut seam = 0.0f32;
             let pec_seam_v = 0.34 + 0.08 * ax;
             if cz > 0.05 {
-                seam = seam.max(gauss(v, pec_seam_v, 0.011) * 0.88);
+                seam = seam.max(gauss(v, pec_seam_v, 0.015) * 0.56);
             }
-            seam = seam.max(gauss(ax, 0.0, 0.010) * smoothstep(0.22, 0.9, cz) * 0.76);
+            seam = seam.max(gauss(ax, 0.0, 0.014) * smoothstep(0.22, 0.9, cz) * 0.50);
             let clav_seam_v = 0.81 - 0.12 * (1.0 - ax).max(0.0);
             if cz > -0.15 {
-                seam = seam.max(gauss(v, clav_seam_v, 0.010) * 0.85);
+                seam = seam.max(gauss(v, clav_seam_v, 0.015) * 0.52);
             }
-            seam = seam.max(gauss(ax, 0.0, 0.011) * smoothstep(-0.2, -0.9, cz) * 0.80);
-            seam = seam.max(gauss(cz.abs(), 0.12, 0.016) * 0.72);
-            // Diagonal rib flank panel line
-            seam = seam.max(gauss(v, 0.22 + 0.16 * (1.0 - cz.abs()), 0.011) * smoothstep(0.45, 0.92, ax) * 0.75);
+            seam = seam.max(gauss(ax, 0.0, 0.015) * smoothstep(-0.2, -0.9, cz) * 0.52);
+            seam = seam.max(gauss(cz.abs(), 0.12, 0.020) * 0.46);
+            seam = seam.max(gauss(v, 0.22 + 0.16 * (1.0 - cz.abs()), 0.015) * smoothstep(0.45, 0.92, ax) * 0.48);
 
             if seam > 0.05 {
                 x -= sx * 0.0014 * seam;
@@ -821,11 +831,11 @@ fn build_arms(m: &mut Mesh) {
         (-1.0f32, B_UPPER_ARM_L, B_FOREARM_L, B_HAND_L, B_FINGERS_L),
         (1.0f32, B_UPPER_ARM_R, B_FOREARM_R, B_HAND_R, B_FINGERS_R),
     ] {
-        // Brushed satin silver inner upper arm core (signature contrast from image-3/4!)
+        // Brushed satin silver inner upper arm shaft (cleanly recessed so outer armor wraps with zero clipping!)
         m.add_lathe(Vec3::ZERO, 32, 18, b_up, MAT_CHROME_SATIN, |t| {
             let y = -0.02 - t * (UPPER_ARM_LEN - 0.03);
-            let r = 0.038 - 0.008 * t + 0.006 * (t * PI).sin();
-            (r, y, 0.85, 0.08)
+            let r = 0.033 - 0.006 * t + 0.004 * (t * PI).sin();
+            (r, y, 0.86, 0.08)
         });
 
         // Closed sculpted porcelain deltoid cap hugging the shoulder cleanly (zero inside-out patch!)
@@ -864,16 +874,16 @@ fn build_arms(m: &mut Mesh) {
             b_up,
             0.15,
         );
-        // Sleek tapered bicep outer ceramic shell tucked organically around satin arm core
+        // Sleek sculpted porcelain upper-arm sleeve wrapping cleanly around outer brushed metal
         m.add_ellipsoid(
-            Vec3::new(side * 0.010, -0.142, 0.0),
-            Vec3::new(0.031, 0.086, 0.038),
+            Vec3::new(side * 0.016, -0.145, 0.0),
+            Vec3::new(0.027, 0.082, 0.035),
             24,
             16,
             MAT_PORCELAIN,
             0.94,
             b_up,
-            0.14,
+            0.12,
         );
 
         // Exposed elbow rotary drum

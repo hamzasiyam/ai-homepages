@@ -336,11 +336,11 @@ void main() {
     float etch = max(ring * 0.14, crossMask * 0.09) * (1.0 - smoothstep(1.8, 3.8, dist));
 
     float shadow = sampleShadow(vLightPos, max(dot(N, normalize(vec3(0.45, 0.85, 0.42))), 0.0));
-    // Soft grounded radial ambient contact shadow right under both feet!
-    float footL = exp(-dot(vWorldPos.xz - vec2(-0.105, 0.03), vWorldPos.xz - vec2(-0.105, 0.03)) * 18.0);
-    float footR = exp(-dot(vWorldPos.xz - vec2(0.105, 0.03), vWorldPos.xz - vec2(0.105, 0.03)) * 18.0);
-    float bodyOcc = exp(-dot(vWorldPos.xz, vWorldPos.xz) * 2.2) * 0.14;
-    float contact = clamp((footL + footR) * 0.42 + bodyOcc, 0.0, 0.56);
+    // Soft grounded radial ambient contact shadow right under both feet
+    float footL = exp(-dot(vWorldPos.xz - vec2(-0.114, 0.03), vWorldPos.xz - vec2(-0.114, 0.03)) * 18.0);
+    float footR = exp(-dot(vWorldPos.xz - vec2(0.114, 0.03), vWorldPos.xz - vec2(0.114, 0.03)) * 18.0);
+    float bodyOcc = exp(-dot(vWorldPos.xz, vWorldPos.xz) * 2.1) * 0.16;
+    float contact = clamp((footL + footR) * 0.50 + bodyOcc, 0.0, 0.64);
 
     vec3 col = floorBase * (1.0 - etch) * mix(0.76, 1.0, shadow) * (1.0 - contact);
     // Distance fade into pure infinite sky backdrop (zero harsh horizon edge!)

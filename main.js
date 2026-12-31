@@ -267,12 +267,6 @@ async function boot() {
 
     const hData = hud();
     const vp = renderer.render(bones(), hData, eye, target, cam.fov);
-    if (shotMode && params.get("dbg")) {
-      const gl = renderer.gl;
-      const px = new Uint8Array(4);
-      gl.readPixels(Math.floor(renderer.w / 2), Math.floor(renderer.h / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      statusEl.textContent = `DBG err=${gl.getError()} fbo=${renderer.fboStatus} hdr=${renderer.hdrSupported} sz=${renderer.w}x${renderer.h} px=${px[0]},${px[1]},${px[2]},${px[3]}`;
-    }
 
     // Update whisper-thin optical sightline from live eye world coords -> hovered menu button
     if (hoveredEl && hData[6] > 0.02) {
