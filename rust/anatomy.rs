@@ -1442,9 +1442,9 @@ fn build_hand(m: &mut Mesh, side: f32, b_ha: u32, b_fg: u32) {
     }
 }
 
-/// Sculpted athletic thighs (angled upper hip line sweeping cleanly into V-cut pelvis!),
-/// shaped rotary knee bearings with beveled patella shields, anatomical calf curve,
-/// sleek ankle gimbals, and grounded contoured two-part feet.
+/// Sculpted athletic thighs. The front of the thigh is the patella: it fairs onto
+/// the knee drum and stops there, open. The sides stay short so the bearing rings show.
+/// A separate ellipsoid used to sit in the gap and read as a ball.
 fn build_legs(m: &mut Mesh) {
     for (side, b_th, b_sh, b_ft) in [
         (-1.0f32, B_THIGH_L, B_SHIN_L, B_FOOT_L),
@@ -1459,7 +1459,7 @@ fn build_legs(m: &mut Mesh) {
         // outside the joint, so the top is closed when seen from above the pelvis. The old
         // flat cap across the scalloped rim was a knife-edge opening. The crown sits outside
         // the joint; the medial wall stays lower, and the gap between the two domes is the groin V.
-        m.add_lofted_shell(56, 40, b_th, MAT_PORCELAIN, false, true, |th, v| {
+        m.add_lofted_shell(56, 40, b_th, MAT_PORCELAIN, false, false, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
             let outer = (sx * side).max(0.0);
@@ -1467,7 +1467,12 @@ fn build_legs(m: &mut Mesh) {
             let y_rim = 0.010
                 + 0.014 * outer.sqrt() * (1.0 - smoothstep(0.72, 1.0, cz.abs()))
                 - 0.020 * inner.sqrt();
-            let y_bot = -THIGH_LEN + 0.022;
+            // Front runs down the drum face until the shin takes over. Sides stop
+            // above the bearing rings. front^2 is flat at the sides, so the hem
+            // height does not crease there.
+            let front = smoothstep(0.12, 0.62, cz);
+            let knee_y = -THIGH_LEN;
+            let y_bot = knee_y + 0.022 - 0.058 * front * front;
             const DOME: f32 = 0.18;
             let (vb, ang) = if v < DOME {
                 (0.0, (1.0 - v / DOME) * FRAC_PI_2)
@@ -1475,7 +1480,7 @@ fn build_legs(m: &mut Mesh) {
                 ((v - DOME) / (1.0 - DOME), 0.0)
             };
             let y_body = y_rim + vb * (y_bot - y_rim);
-            let knee_tuck = 1.0 - 0.12 * smoothstep(0.86, 1.0, vb);
+            let knee_tuck = 1.0 - 0.12 * smoothstep(0.86, 1.0, vb) * (1.0 - front);
             let taper = 1.0 - 0.36 * vb;
             let quad_swell = 0.016 * gauss(vb, 0.38, 0.28) * smoothstep(-0.1, 0.90, cz);
             let ham_swell = 0.011 * gauss(vb, 0.42, 0.28) * smoothstep(0.0, -0.90, cz);
@@ -1484,7 +1489,7 @@ fn build_legs(m: &mut Mesh) {
             let z_off = 0.006 * smoothstep(0.0, 0.55, vb) - 0.003;
             let x_off = side * 0.004 * (1.0 - vb);
             let equator = Vec3::new(sx * rx + x_off, y_rim, cz * rz + z_off);
-            let p = if v < DOME {
+            let mut p = if v < DOME {
                 let pole = Vec3::new(side * 0.006, 0.034, 0.004);
                 let delta = pole.sub(equator);
                 let horiz = Vec3::new(delta.x, 0.0, delta.z);
@@ -1498,6 +1503,19 @@ fn build_legs(m: &mut Mesh) {
             } else {
                 Vec3::new(sx * rx + x_off, y_body, cz * rz + z_off)
             };
+            // Settle the front onto the drum. The swell is the kneecap; it is gone
+            // at the hem, so the edge lies on the metal and its normal is not a lid.
+            if v >= DOME {
+                let settle = smoothstep(knee_y + 0.050, knee_y + 0.002, p.y) * front;
+                if settle > 0.0 {
+                    let drum_r = 0.044 + 0.0016;
+                    let dy = clamp(p.y - knee_y, -drum_r + 0.0004, drum_r - 0.0004);
+                    let z_drum = (drum_r * drum_r - dy * dy).sqrt();
+                    let swell = 0.014 * (1.0 - settle);
+                    let z_target = z_drum + swell;
+                    p.z += (z_target - p.z) * settle;
+                }
+            }
             (p, clamp(0.96 - 0.22 * inner * (1.0 - vb), 0.62, 1.0), 0.0)
         });
         m.add_capsule(
@@ -1530,18 +1548,6 @@ fn build_legs(m: &mut Mesh) {
                 0.18,
             );
         }
-        // Prominent patella armor shield bridging thigh & shin smoothly (no horizontal black band!)
-        m.add_ellipsoid(
-            Vec3::new(0.0, knee_y + 0.006, 0.036),
-            Vec3::new(0.042, 0.056, 0.028),
-            28,
-            18,
-            MAT_PORCELAIN,
-            0.96,
-            b_th,
-            0.10,
-        );
-
         // Sculpted shin & athletic calf gastrocnemius swell with smooth top/ankle rounding
         m.add_lathe(Vec3::ZERO, 32, 18, b_sh, MAT_TITANIUM_DARK, |t| {
             (0.038 - 0.012 * t, -0.010 - t * (SHIN_LEN - 0.010), 0.56, 0.22)

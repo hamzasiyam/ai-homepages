@@ -405,4 +405,71 @@ mod tests {
             assert!(worst_ny < 0.45, "medial hem {bone} is a lip: |ny| {worst_ny}");
         }
     }
+
+    /// The patella is the front of the thigh, faired onto the knee drum.
+    /// A separate ellipsoid reads as a ball, and a flat cap reads as a lip.
+    #[test]
+    fn patella_hem_sits_on_the_knee_drum() {
+        let eng = unsafe { Box::from_raw(engine_create()) };
+        let knee_y = -anatomy::THIGH_LEN;
+        let land = 0.044 + 0.0016;
+        for bone in [anatomy::B_THIGH_L, anatomy::B_THIGH_R] {
+            // y, cylinder radius, signed ny, nz, z
+            let mut front: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+            let mut lateral_min = f32::MAX;
+            let mut buried = 0u32;
+            each_vert(&eng, |v| {
+                if (v[10] - bone as f32).abs() > 0.1 || (v[8] - mesh::MAT_PORCELAIN).abs() > 0.1 {
+                    return;
+                }
+                let dy = v[1] - knee_y;
+                let cyl = (dy * dy + v[2] * v[2]).sqrt();
+                if v[2] > 0.015 && v[0].abs() < 0.012 && v[1] < knee_y + 0.05 {
+                    front.push((v[1], cyl, v[4], v[5], v[2]));
+                }
+                if v[2].abs() < 0.006 && v[0].abs() > 0.018 {
+                    lateral_min = lateral_min.min(v[1]);
+                }
+                if v[2] > 0.012 && v[0].abs() < 0.030 && dy.abs() < 0.040 && cyl < 0.041 {
+                    buried += 1;
+                }
+            });
+            let ymin = front.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+            // The hem covers the front of the drum down toward the shin, and stops on the metal.
+            assert!(
+                ymin < knee_y - 0.024,
+                "patella {bone} leaves the drum front open: ymin {ymin}"
+            );
+            assert!(
+                ymin > knee_y - 0.042,
+                "patella {bone} wraps past the drum: ymin {ymin}"
+            );
+            let mut n = 0u32;
+            let mut worst_gap = 0.0f32;
+            let mut worst_align = 1.0f32;
+            for (y, cyl, ny, nz, z) in &front {
+                if *y > ymin + 0.010 {
+                    continue;
+                }
+                n += 1;
+                worst_gap = worst_gap.max((*cyl - land).abs());
+                let align = (*ny * (*y - knee_y) + *nz * *z) / cyl.max(1e-5);
+                worst_align = worst_align.min(align);
+            }
+            assert!(n > 4, "patella hem {bone} sample {n}");
+            assert!(
+                worst_gap < 0.0025,
+                "patella hem {bone} misses the drum by {worst_gap} m ({n} verts)"
+            );
+            assert!(
+                worst_align > 0.55,
+                "patella hem {bone} normal leaves the drum: align {worst_align}"
+            );
+            assert!(
+                lateral_min > knee_y + 0.012,
+                "lateral thigh {bone} covers the bearing: ymin {lateral_min}"
+            );
+            assert!(buried == 0, "patella {bone} has {buried} verts buried in the drum");
+        }
+    }
 }
