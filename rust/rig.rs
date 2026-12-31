@@ -132,7 +132,7 @@ impl Rig {
             // Eyes snap first (omega 26)
             eye_yaw: Spring::new(0.0, 26.0, 0.92),
             eye_pitch: Spring::new(0.0, 26.0, 0.92),
-            lid_open: Spring::new(1.0, 18.0, 0.88),
+            lid_open: Spring::new(0.80, 18.0, 0.88),
             blink_val: 0.0,
             next_blink: 2.8,
             blink_timer: -1.0,
@@ -334,8 +334,8 @@ impl Rig {
         let eye_yaw = self.eye_yaw.step(eye_yaw_tgt, dt);
         let eye_pitch = self.eye_pitch.step(eye_pitch_tgt, dt);
 
-        // Eyelids widen slightly upon locking onto an item, relax at rest
-        let lid_tgt = if hovering { 1.12 - (eye_pitch * 0.6).max(0.0) } else { 1.0 };
+        // Relaxed half-lidded rest (1.0 = lids fully retracted behind the mask); eyes widen on a target
+        let lid_tgt = if hovering { 1.0 } else { 0.80 - 0.04 * breath };
         let lid_open = self.lid_open.step(lid_tgt, dt);
 
         // Jaw relaxes fractionally when looking down or intently inspecting
@@ -455,9 +455,9 @@ impl Rig {
         ] {
             let e_pos = Vec3::new(side * EYE_LOCAL_X, EYE_LOCAL_Y, EYE_LOCAL_Z);
             b[b_eye as usize] = head_m.mul(Mat4::translate(e_pos)).mul(eye_rot);
-            // Upper lid tracks downward eye pitch + widens slightly when attentive + closes on blink
-            let up_ang = -0.12 * (lid_open - 1.0) + eye_pitch * 0.44 + self.blink_val * 0.72;
-            let lo_ang = 0.07 * (lid_open - 1.0) + eye_pitch * 0.22 - self.blink_val * 0.34;
+            // Clamshell lids rotate about the eye centre (+ = down): relax/widen, follow pitch, blink
+            let up_ang = 0.30 * (1.0 - lid_open) + eye_pitch * 0.80 + self.blink_val * 0.72;
+            let lo_ang = -0.15 * (1.0 - lid_open) + eye_pitch * 0.35 - self.blink_val * 0.34;
             b[b_lup as usize] = head_m.mul(Mat4::translate(e_pos)).mul(Mat4::rot_x(up_ang));
             b[b_llo as usize] = head_m.mul(Mat4::translate(e_pos)).mul(Mat4::rot_x(lo_ang));
         }

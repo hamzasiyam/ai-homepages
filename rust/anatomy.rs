@@ -77,8 +77,30 @@ pub const HEAD_OFF: Vec3 = Vec3::new(0.0, 0.040, 0.006);
 
 pub const EYE_LOCAL_X: f32 = 0.0282;
 pub const EYE_LOCAL_Y: f32 = 0.104;
-pub const EYE_LOCAL_Z: f32 = 0.0680;
+pub const EYE_LOCAL_Z: f32 = 0.0655;
 pub const EYE_RADIUS: f32 = 0.0142;
+
+// Elliptical eye-orbit region in the face plane (|x|, y): the eyelid mesh covers rho <= 1.
+const ORBIT_CX: f32 = EYE_LOCAL_X + 0.0010;
+const ORBIT_CY: f32 = EYE_LOCAL_Y;
+const ORBIT_AX: f32 = 0.0215;
+const ORBIT_AUP: f32 = 0.0132;
+const ORBIT_ADN: f32 = 0.0104;
+// Head shell sinks under the eyelid mesh from ORBIT_RECESS to ORBIT_SUNK (ORBIT_DEPTH); outside
+// ORBIT_RECESS only a <= 0.5 mm sink remains under the face rings. Full depth is reached before
+// the lid region starts, which dips up to ~13 mm.
+const ORBIT_RECESS: f32 = 0.84;
+const ORBIT_SUNK: f32 = 0.74;
+const ORBIT_DEPTH: f32 = 0.020;
+// Eyelid mesh lies exactly on the face surface from ORBIT_FACE out to rho = 1.
+const ORBIT_FACE: f32 = 0.72;
+// Almond aperture lateral half-angle on the eyeball (rad).
+const LID_LON: f32 = 0.95;
+// Radii around the eye centre: eyeball < lower blink lid < upper blink lid < mask margin < lid clearance.
+const R_LID_LO: f32 = EYE_RADIUS + 0.00025;
+const R_LID_UP: f32 = EYE_RADIUS + 0.0005;
+const R_MARGIN: f32 = EYE_RADIUS + 0.0009;
+const R_CLEAR: f32 = EYE_RADIUS + 0.0016;
 
 pub const EAR_LOCAL_X: f32 = 0.0615;
 pub const EAR_LOCAL_Y: f32 = 0.098;
@@ -146,7 +168,7 @@ fn build_lab_floor(m: &mut Mesh) {
 /// Classic serene profile depth contribution along the midline for realistic Greco-Roman
 /// nose, brow, lips, philtrum, and gracefully tapered oval chin (matching image-1.png).
 #[inline]
-fn profile_relief(ax: f32, y: f32, front: f32) -> (f32, f32, f32, f32) {
+fn profile_relief(ax: f32, y: f32, front: f32) -> (f32, f32, f32) {
     let forehead = gauss2(ax, y, 0.0, 0.156, 0.050, 0.034) * front;
     let brow = gauss2(ax, y, 0.027, 0.124, 0.024, 0.009) * front;
     let glabella = gauss2(ax, y, 0.0, 0.120, 0.012, 0.007) * front;
@@ -158,25 +180,22 @@ fn profile_relief(ax: f32, y: f32, front: f32) -> (f32, f32, f32, f32) {
     let nose_env = smoothstep(0.116, 0.105, y) * smoothstep(0.056, 0.068, y);
     let nose_ridge = (-((ax / nose_w).powi(2))).exp() * nose_env * front;
     let nose_proj = (0.0020 + 0.0122 * nose_t) * nose_ridge;
-    let nose_tip = gauss2(ax, y, 0.0, 0.068, 0.0082, 0.0070) * front;
-    let alar = gauss2(ax, y, 0.0092, 0.063, 0.0050, 0.0042) * front;
-    let nostril = gauss2(ax, y, 0.0054, 0.058, 0.0029, 0.0021) * front;
-    let subnasale = gauss2(ax, y, 0.0, 0.055, 0.010, 0.0038) * front;
+    let nose_tip = gauss2(ax, y, 0.0, 0.068, 0.0062, 0.0064) * front;
+    let alar = gauss2(ax, y, 0.0082, 0.063, 0.0042, 0.0040) * front;
+    let nostril = gauss2(ax, y, 0.0050, 0.0585, 0.0026, 0.0019) * front;
+    let subnasale = gauss2(ax, y, 0.0, 0.0560, 0.0095, 0.0036) * front;
 
-    // Serene cupid's-bow upper lip (0.0465) + parting crease (0.0410) + full lower lip (0.0348)
-    let philtrum = gauss2(ax, y, 0.0, 0.0505, 0.0028, 0.0048) * front;
-    let lip_w = smoothstep(0.026, 0.002, ax) * front;
-    let cupid_dip = 1.0 - 0.16 * gauss(ax, 0.0, 0.0040);
-    let upper_lip = gauss(y, 0.0465, 0.0042) * lip_w * cupid_dip;
-    let lower_lip = gauss(y, 0.0348, 0.0048) * smoothstep(0.023, 0.002, ax) * front;
-    let lip_curve = 0.0012 * (ax / 0.023).powi(2);
-    let lip_seam = gauss(y, 0.0408 - lip_curve, 0.0013)
-        * smoothstep(0.025, 0.001, ax)
-        * front;
-    let lip_corner = gauss2(ax, y, 0.023, 0.0398, 0.0038, 0.0034) * front;
+    // Calm closed porcelain lips: soft volumes only. The parting line itself (y ~ 0.0430) is drawn
+    // per pixel in PBR_FS, because a 1 mm crease is finer than the head grid can carry cleanly.
+    let philtrum = gauss2(ax, y, 0.0, 0.0515, 0.0026, 0.0045) * front;
+    let lip_w = smoothstep(0.025, 0.004, ax) * front;
+    let cupid_dip = 1.0 - 0.14 * gauss(ax, 0.0, 0.0038);
+    let upper_lip = gauss(y, 0.0478, 0.0040) * lip_w * cupid_dip;
+    let lower_lip = gauss(y, 0.0372, 0.0050) * smoothstep(0.022, 0.003, ax) * front;
+    let lip_corner = gauss2(ax, y, 0.023, 0.0420, 0.0040, 0.0036) * front;
 
-    // Soft mentolabial hollow (0.026) + poised oval chin sitting cleanly below lower lip (0.017)
-    let mento = gauss2(ax, y, 0.0, 0.0265, 0.015, 0.0048) * front;
+    // Soft mentolabial hollow (0.028) + poised oval chin sitting cleanly below lower lip (0.017)
+    let mento = gauss2(ax, y, 0.0, 0.0280, 0.015, 0.0046) * front;
     let chin_dome = gauss2(ax, y, 0.0, 0.0165, 0.0155, 0.0110) * front;
 
     let dz = 0.0042 * forehead
@@ -184,30 +203,182 @@ fn profile_relief(ax: f32, y: f32, front: f32) -> (f32, f32, f32, f32) {
         + 0.0010 * glabella
         - 0.0046 * nasion_dip
         + nose_proj
-        + 0.0052 * nose_tip
-        + 0.0032 * alar
-        - 0.0040 * nostril
-        - 0.0026 * subnasale
-        - 0.0020 * philtrum
-        + 0.0086 * upper_lip
-        + 0.0080 * lower_lip
-        - 0.0058 * lip_seam
-        - 0.0028 * lip_corner
-        - 0.0040 * mento
+        + 0.0046 * nose_tip
+        + 0.0022 * alar
+        - 0.0026 * nostril
+        - 0.0024 * subnasale
+        - 0.0016 * philtrum
+        + 0.0058 * upper_lip
+        + 0.0060 * lower_lip
+        - 0.0022 * lip_corner
+        - 0.0036 * mento
         + 0.0102 * chin_dome;
 
-    let dx_alar = 0.0014 * alar;
-    let dark = clamp(
-        0.42 * nostril + 0.72 * lip_seam + 0.22 * lip_corner + 0.14 * nasion_dip,
-        0.0,
-        0.90,
-    );
-    (dz, dx_alar, lip_seam, dark)
+    let dx_alar = 0.0010 * alar;
+    let dark = clamp(0.30 * nostril + 0.16 * lip_corner + 0.10 * nasion_dip, 0.0, 0.60);
+    (dz, dx_alar, dark)
 }
 
-/// Sculpted serene human porcelain head with non-pinching jaw/chin pole, deeply recessed
-/// shadow eye sockets (zero ragged cutouts!), crisp conformal circular ear bezel, and
-/// laser-thin panel seam grooves modeled closely on image-1.png and image-4.png.
+/// One sample of the porcelain cranium/face shell (before the eye-orbit recess).
+struct HeadPt {
+    p: Vec3,
+    ao: f32,
+    /// Buried inside the ear-hub gasket: no shell triangles here.
+    skip: bool,
+}
+
+/// Sculpted head shell at grid parameters `u` (0..1 around, 0.5 = +Z front) and `v` (0 = crown,
+/// 1 = sub-mandibular pole). Shared by the shell grid and the eyelid mesh so both lie on one surface.
+fn head_point(u: f32, v: f32) -> HeadPt {
+    let phi = v * PI;
+    let sp = phi.sin();
+    let cp = phi.cos();
+    let th = (u - 0.5) * TAU; // 0 = +Z front, +-PI = -Z occiput
+    let sx = th.sin();
+    let cz = th.cos();
+
+    let x0 = sp * sx;
+    let y0 = cp;
+    let z0 = sp * cz;
+
+    // Classic balanced cranium proportions
+    let mut rx = 0.0730;
+    let mut rz = 0.0945;
+
+    // Gentle parietal width & occipital fullness (matches image-1.png side silhouette)
+    let parietal = gauss(y0, 0.28, 0.42) * (1.0 - smoothstep(0.20, 0.85, z0));
+    rx += 0.0044 * parietal;
+    let occ = gauss(y0, 0.14, 0.44) * smoothstep(0.05, -0.85, z0);
+    rz += 0.0095 * occ;
+
+    // Graceful oval mandibular taper (eliminates wide boxy chin shelf in front view)
+    let lower_t = smoothstep(0.14, -0.90, y0);
+    let jaw_narrow = 1.0 - 0.40 * lower_t.powf(1.22) * smoothstep(-0.28, 0.72, z0);
+    rx *= jaw_narrow;
+
+    // Proper facial height so nose, cupid's-bow lips, and oval chin sit cleanly on front face
+    let pole_tuck = smoothstep(-0.68, -1.0, y0);
+    let front_keep = smoothstep(-0.14, 0.78, cz);
+
+    let mut x = x0 * rx;
+    let chin_y_drop = 0.012 * gauss(y0, -0.80, 0.26) * front_keep * (1.0 - smoothstep(0.0, 0.70, x0.abs()));
+    let mut y = 0.106 + y0 * 0.104 - chin_y_drop + 0.014 * pole_tuck;
+    // Forward lower-face profile aligning lips & chin vertically under nose (image-1.png)
+    let z_chin_shift = 0.036 * smoothstep(0.02, -0.86, y0) * (1.0 - 0.68 * pole_tuck) * front_keep;
+    let mut z = -0.005 + z0 * rz + z_chin_shift - 0.010 * pole_tuck;
+
+    // Delicate mandibular angle curving smoothly upward toward ear bezel
+    let jaw_corner = gauss2(x.abs(), y, 0.043, 0.048, 0.016, 0.022) * smoothstep(-0.35, 0.35, cz);
+    x += x.signum() * 0.0022 * jaw_corner;
+    let sub_mand = smoothstep(0.056, 0.008, y) * smoothstep(0.22, -0.58, z0);
+    y += 0.028 * sub_mand;
+    z += 0.012 * sub_mand;
+
+    let ax = x.abs();
+    let front = smoothstep(0.12, 0.70, cz) * (1.0 - smoothstep(-0.90, -0.995, y0));
+
+    // Refined cheekbone plane (image-1.png)
+    let cheek = gauss2(ax, y, 0.036, 0.074, 0.020, 0.020) * smoothstep(0.05, 0.85, z0);
+    z += 0.0046 * cheek;
+    x += x.signum() * 0.0020 * cheek;
+    let temple_flat = gauss2(ax, y, 0.056, 0.128, 0.018, 0.024) * smoothstep(-0.1, 0.65, z0);
+    x -= x.signum() * 0.0030 * temple_flat;
+
+    // Nose, lips, brow, philtrum, chin relief
+    let (dz_prof, dx_alar, dark_prof) = profile_relief(ax, y, front);
+    z += dz_prof;
+    x += x.signum() * dx_alar;
+
+    // Flat-machined cheek seat behind compact circular ear bezel (360-deg flush fit)
+    let ear_dy = y - EAR_LOCAL_Y;
+    let ear_dz = z - EAR_LOCAL_Z;
+    let ear_r = (ear_dy * ear_dy + ear_dz * ear_dz).sqrt();
+    let on_side = x0.abs() > 0.34;
+    let mut skip = false;
+    if on_side {
+        let ear_seat = smoothstep(0.052, 0.036, ear_r);
+        let target_x = x.signum() * (EAR_LOCAL_X - 0.004);
+        x += (target_x - x) * ear_seat * 0.90;
+        // Only skip vertices buried well inside the solid dark gasket cylinder (r_in = 0.030)
+        skip = ear_r < 0.0290;
+    }
+
+    // Panel seams and the mouth line are evaluated per pixel in PBR_FS via vLocalPos (no stipple).
+    let ao = clamp(1.0 - dark_prof - 0.22 * pole_tuck, 0.08, 1.0);
+    HeadPt { p: Vec3::new(x, y, z), ao, skip }
+}
+
+/// Outward unit normal of the head shell at `(u, v)` by central differences.
+fn head_normal(u: f32, v: f32) -> Vec3 {
+    let h = 2e-4;
+    // Normalise the tangents first: their raw cross product (~1e-8) is under norm()'s zero cutoff.
+    let du = head_point(u + h, v).p.sub(head_point(u - h, v).p).norm();
+    let dv = head_point(u, v + h).p.sub(head_point(u, v - h).p).norm();
+    let n = du.cross(dv).norm();
+    let out = head_point(u, v).p.sub(Vec3::new(0.0, 0.104, -0.005));
+    if n.dot(out) < 0.0 { n.scale(-1.0) } else { n }
+}
+
+/// Front-face `(u, v)` whose shell point projects to `(tx, ty)`: Newton steps on the xy map.
+fn head_uv_at(tx: f32, ty: f32) -> (f32, f32) {
+    let mut u = 0.5 + clamp(tx / 0.072, -0.95, 0.95).asin() / TAU;
+    let mut v = clamp((ty - 0.106) / 0.104, -0.99, 0.99).acos() / PI;
+    let h = 1e-4;
+    for _ in 0..8 {
+        let p = head_point(u, v).p;
+        let (ex, ey) = (p.x - tx, p.y - ty);
+        if ex.abs() + ey.abs() < 1e-7 {
+            break;
+        }
+        let pu = head_point(u + h, v).p;
+        let pv = head_point(u, v + h).p;
+        let (a, b) = ((pu.x - p.x) / h, (pv.x - p.x) / h);
+        let (c, d) = ((pu.y - p.y) / h, (pv.y - p.y) / h);
+        let det = a * d - b * c;
+        if det.abs() < 1e-12 {
+            break;
+        }
+        u -= (d * ex - b * ey) / det;
+        v -= (a * ey - c * ex) / det;
+    }
+    (u, v)
+}
+
+/// Elliptical radius of face-plane point `(|x|, y)` inside the eye-orbit region (1 = outer edge).
+fn orbit_rho(ax: f32, y: f32) -> f32 {
+    let dx = (ax - ORBIT_CX) / ORBIT_AX;
+    let dy = y - ORBIT_CY;
+    let dy = dy / if dy > 0.0 { ORBIT_AUP } else { ORBIT_ADN };
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Almond lid-margin latitude (rad) on the eyeball at `s` (-1 inner corner .. +1 outer corner).
+fn margin_lat(s: f32, upper: bool) -> f32 {
+    let s = clamp(s, -1.0, 1.0);
+    let arch = (1.0 - s * s).max(0.0).sqrt();
+    // Outer canthus sits higher than the inner one for a calm, lifted almond.
+    let corner = 0.015 + 0.035 * s;
+    if upper {
+        corner + 0.36 * arch.powf(0.8) * (1.0 - 0.12 * s)
+    } else {
+        corner - 0.30 * arch.powf(0.85) * (1.0 + 0.10 * s)
+    }
+}
+
+/// Unit direction from the eye centre at lid longitude `lon` / latitude `lat` (outer corner = `side` x).
+#[inline]
+fn eye_dir(side: f32, lon: f32, lat: f32) -> Vec3 {
+    Vec3::new(side * lon.sin() * lat.cos(), lat.sin(), lon.cos() * lat.cos())
+}
+
+#[inline]
+fn smax(a: f32, b: f32, k: f32) -> f32 {
+    0.5 * (a + b + ((a - b) * (a - b) + k * k).sqrt())
+}
+
+/// Sculpted serene human porcelain head with non-pinching jaw/chin pole, flush almond eyes set
+/// into dedicated eyelid meshes, crisp conformal circular ear bezel, and laser-thin panel seam
+/// grooves modeled closely on image-1.png and image-4.png.
 fn build_head(m: &mut Mesh) {
     // 1. Solid dark anodized titanium inner cranium core (tucked cleanly inside jaw & skull)
     m.add_ellipsoid(
@@ -221,138 +392,40 @@ fn build_head(m: &mut Mesh) {
         0.10,
     );
 
-    // 2. High-res sculpted porcelain cranium & face shell
+    // 2. High-res sculpted porcelain cranium & face shell. 256x192 keeps chord sag in the concave
+    //    brow/nose hollows (~0.04 mm) under the eyelid mesh's 0.12 mm lift, so the shell never pokes through.
     let v_start = m.vertex_count();
     let i_start = m.indices.len();
-    let nu = 128usize;
-    let nv = 96usize;
+    let nu = 256usize;
+    let nv = 192usize;
     let cols = nu + 1;
     let mut skip_vert = vec![false; (nu + 1) * (nv + 1)];
+    let mut in_orbit = vec![false; (nu + 1) * (nv + 1)];
+    let mut sink = vec![0.0f32; (nu + 1) * (nv + 1)];
 
     for j in 0..=nv {
-        let v = j as f32 / nv as f32; // 0 = crown, 1 = tucked sub-mandibular pole inside neck
-        let phi = v * PI;
-        let sp = phi.sin();
-        let cp = phi.cos();
-
+        let v = j as f32 / nv as f32;
         for i in 0..=nu {
             let u = i as f32 / nu as f32;
-            let th = (u - 0.5) * TAU; // 0 = +Z front, +-PI = -Z occiput
-            let sx = th.sin();
-            let cz = th.cos();
-
-            let x0 = sp * sx;
-            let y0 = cp;
-            let z0 = sp * cz;
-
-            // Classic balanced cranium proportions
-            let mut rx = 0.0730;
-            let mut rz = 0.0945;
-
-            // Gentle parietal width & occipital fullness (matches image-1.png side silhouette)
-            let parietal = gauss(y0, 0.28, 0.42) * (1.0 - smoothstep(0.20, 0.85, z0));
-            rx += 0.0044 * parietal;
-            let occ = gauss(y0, 0.14, 0.44) * smoothstep(0.05, -0.85, z0);
-            rz += 0.0095 * occ;
-
-            // Graceful oval mandibular taper (eliminates wide boxy chin shelf in front view)
-            let lower_t = smoothstep(0.14, -0.90, y0);
-            let jaw_narrow = 1.0 - 0.40 * lower_t.powf(1.22) * smoothstep(-0.28, 0.72, z0);
-            rx *= jaw_narrow;
-
-            // Proper facial height so nose, cupid's-bow lips, and oval chin sit cleanly on front face
-            let pole_tuck = smoothstep(-0.68, -1.0, y0);
-            let front_keep = smoothstep(-0.14, 0.78, cz);
-
-            let mut x = x0 * rx;
-            let chin_y_drop = 0.012 * gauss(y0, -0.80, 0.26) * front_keep * (1.0 - smoothstep(0.0, 0.70, x0.abs()));
-            let mut y = 0.106 + y0 * 0.104 - chin_y_drop + 0.014 * pole_tuck;
-            // Forward lower-face profile aligning lips & chin vertically under nose (image-1.png)
-            let z_chin_shift = 0.036 * smoothstep(0.02, -0.86, y0) * (1.0 - 0.68 * pole_tuck) * front_keep;
-            let mut z = -0.005 + z0 * rz + z_chin_shift - 0.010 * pole_tuck;
-
-            // Delicate mandibular angle curving smoothly upward toward ear bezel
-            let jaw_corner = gauss2(x.abs(), y, 0.043, 0.048, 0.016, 0.022) * smoothstep(-0.35, 0.35, cz);
-            x += x.signum() * 0.0022 * jaw_corner;
-            let sub_mand = smoothstep(0.056, 0.008, y) * smoothstep(0.22, -0.58, z0);
-            y += 0.028 * sub_mand;
-            z += 0.012 * sub_mand;
-
-            let ax = x.abs();
-            let front = smoothstep(0.12, 0.70, cz) * (1.0 - smoothstep(-0.90, -0.995, y0));
-
-            // Refined cheekbone plane (image-1.png)
-            let cheek = gauss2(ax, y, 0.036, 0.074, 0.020, 0.020) * smoothstep(0.05, 0.85, z0);
-            z += 0.0046 * cheek;
-            x += x.signum() * 0.0020 * cheek;
-            let temple_flat = gauss2(ax, y, 0.056, 0.128, 0.018, 0.024) * smoothstep(-0.1, 0.65, z0);
-            x -= x.signum() * 0.0030 * temple_flat;
-
-            // Nose, lips, brow, philtrum, chin relief
-            let (dz_prof, dx_alar, lip_seam, dark_prof) = profile_relief(ax, y, front);
-            z += dz_prof;
-            x += x.signum() * dx_alar;
-
-            // Smooth recessed almond orbital cavity opening cleanly around corneal sphere
-            let ex = (ax - EYE_LOCAL_X) / 0.0162;
-            let ey = (y - EYE_LOCAL_Y) / 0.0098;
-            let tilt = 0.07 * ex;
-            let orb_r2 = ex * ex + (ey - tilt) * (ey - tilt);
-            let socket_env = smoothstep(2.0, 0.68, orb_r2) * smoothstep(0.45, 0.90, cz);
-            let eye_cavity = smoothstep(1.18, 0.52, orb_r2) * smoothstep(0.50, 0.90, cz);
-            z -= 0.0075 * socket_env + 0.0175 * eye_cavity;
-
-            // Flat-machined cheek seat behind compact circular ear bezel (360-deg flush fit)
-            let ear_dy = y - EAR_LOCAL_Y;
-            let ear_dz = z - EAR_LOCAL_Z;
-            let ear_r = (ear_dy * ear_dy + ear_dz * ear_dz).sqrt();
-            let on_side = x0.abs() > 0.34;
-            if on_side {
-                let ear_seat = smoothstep(0.052, 0.036, ear_r);
-                let target_x = x.signum() * (EAR_LOCAL_X - 0.004);
-                x += (target_x - x) * ear_seat * 0.90;
-                // Only skip vertices buried well inside the solid dark gasket cylinder (r_in = 0.030)
-                if ear_r < 0.0290 {
-                    skip_vert[j * cols + i] = true;
-                }
+            let hp = head_point(u, v);
+            // Sink the shell under the eyelid mesh so the two never z-fight: deep inside the lid
+            // region, plus 0.5 mm under the face rings so chord sag can't poke through them.
+            let rho = if hp.p.z > 0.02 { orbit_rho(hp.p.x.abs(), hp.p.y) } else { 9.0 };
+            let k = j * cols + i;
+            if rho < 1.0 {
+                sink[k] = ORBIT_DEPTH * smoothstep(ORBIT_RECESS, ORBIT_SUNK, rho) + 0.0005 * smoothstep(1.0, 0.88, rho);
             }
-
-            // Diagonal/curved panel seams are evaluated per-pixel in PBR_FS via vLocalPos for zero
-            // Nyquist stipple; only the sculpted lip parting crease lives on vertices here.
-            let seam = lip_seam * 1.15;
-            if seam > 0.14 {
-                let d_in = 0.00050 * seam;
-                z -= z0 * d_in;
-            }
-
-            let ao = clamp(
-                1.0 - 0.78 * eye_cavity
-                    - 0.24 * socket_env
-                    - dark_prof
-                    - 0.22 * pole_tuck,
-                0.08,
-                1.0,
-            );
-            m.push_vert(
-                Vec3::new(x, y, z),
-                Vec3::Y,
-                u,
-                v,
-                MAT_PORCELAIN,
-                ao,
-                B_HEAD,
-                clamp(seam, 0.0, 1.0),
-            );
+            skip_vert[k] = hp.skip;
+            in_orbit[k] = rho < ORBIT_SUNK + 0.02;
+            m.push_vert(hp.p, Vec3::Y, u, v, MAT_PORCELAIN, hp.ao, B_HEAD, 0.0);
         }
     }
 
     for j in 0..nv {
         for i in 0..nu {
             let k00 = j * cols + i;
-            let k10 = k00 + 1;
-            let k11 = k00 + cols + 1;
-            let k01 = k00 + cols;
-            if skip_vert[k00] || skip_vert[k10] || skip_vert[k11] || skip_vert[k01] {
+            let ks = [k00, k00 + 1, k00 + cols + 1, k00 + cols];
+            if ks.iter().any(|&k| skip_vert[k]) || ks.iter().all(|&k| in_orbit[k]) {
                 continue;
             }
             let a = v_start + k00 as u32;
@@ -361,6 +434,12 @@ fn build_head(m: &mut Mesh) {
     }
     m.recompute_normals_range(v_start, i_start);
     m.ensure_radial_outward(v_start, i_start, Vec3::new(0.0, 0.104, -0.005));
+    // Sink only after the normals: rim vertices keep the face shading, not the sink slope's.
+    for (k, s) in sink.iter().enumerate() {
+        m.verts[(v_start as usize + k) * STRIDE_F32 + 2] -= s;
+    }
+
+    build_eye_orbits(m);
 
     // 3. Compact flush circular porcelain ear-hub bevel collar (zero overhang past jaw)
     for side in [-1.0f32, 1.0] {
@@ -489,9 +568,89 @@ fn build_head(m: &mut Mesh) {
     );
 }
 
+/// Flush almond eye surrounds. Per eye, a polar eyelid mesh runs from the lid margin hugging the
+/// eyeball, over a soft lid crease, onto the exact face surface (the head shell below is sunk),
+/// so the eyes sit in the face like image-2.png instead of bulging out of round sockets.
+fn build_eye_orbits(m: &mut Mesh) {
+    const N_A: usize = 120;
+    // Lid region: 0 = margin .. 1 = face point at ORBIT_FACE (that point is FACE_RHO[0]).
+    const LID_T: [f32; 12] = [0.0, 0.035, 0.09, 0.16, 0.25, 0.35, 0.46, 0.57, 0.68, 0.78, 0.87, 0.94];
+    const FACE_RHO: [f32; 5] = [ORBIT_FACE, 0.79, 0.86, 0.93, 1.0];
+    let rings = LID_T.len() + FACE_RHO.len();
+
+    for side in [-1.0f32, 1.0] {
+        let e = Vec3::new(side * EYE_LOCAL_X, EYE_LOCAL_Y, EYE_LOCAL_Z);
+        let base = m.vertex_count();
+        let i_start = m.indices.len();
+        let mut face_normals = Vec::with_capacity(N_A * FACE_RHO.len());
+
+        for ia in 0..N_A {
+            let al = ia as f32 / N_A as f32 * TAU;
+            let (ca, sa) = (al.cos(), al.sin());
+            let upper = sa >= 0.0;
+            let mp = e.add(eye_dir(side, LID_LON * ca, margin_lat(ca, upper)).scale(R_MARGIN));
+            let ay = if upper { ORBIT_AUP } else { ORBIT_ADN };
+            let face = |rho: f32| -> (Vec3, Vec3, f32) {
+                let (u, v) = head_uv_at(side * (ORBIT_CX + ORBIT_AX * rho * ca), ORBIT_CY + ay * rho * sa);
+                let n = head_normal(u, v);
+                let hp = head_point(u, v);
+                // 0.12 mm proud of the shell: wins the depth test without a visible step.
+                (hp.p.add(n.scale(0.00012)), n, hp.ao)
+            };
+            let (f0, ..) = face(ORBIT_FACE);
+            let (f1, ..) = face(FACE_RHO[1]);
+            // Lid meets the face at the face's own radial slope (Hermite end tangent): no crease edge.
+            let run = |a: Vec3, b: Vec3| ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            let m1 = (f1.z - f0.z) / run(f0, f1) * run(mp, f0);
+
+            for (k, &t) in LID_T.iter().enumerate() {
+                let p = if k == 0 {
+                    mp
+                } else {
+                    let x = mp.x + (f0.x - mp.x) * t;
+                    let y = mp.y + (f0.y - mp.y) * t;
+                    // Lid hugs a clearance sphere over the eyeball, then eases into the face.
+                    let (t2, t3) = (t * t, t * t * t);
+                    let z_lid = mp.z + (f0.z - mp.z) * (3.0 * t2 - 2.0 * t3) + m1 * (t3 - t2);
+                    let q = R_CLEAR * R_CLEAR - (x - e.x) * (x - e.x) - (y - e.y) * (y - e.y);
+                    let z_clear = if q > 0.0 { e.z + q.sqrt() } else { e.z - 1.0 };
+                    Vec3::new(x, y, smax(z_lid, z_clear, 0.0006))
+                };
+                let ao = 0.30 + 0.66 * smoothstep(0.0, 0.5, t);
+                // Dark lash line on the margin rim.
+                let seam = if k == 0 { 0.95 } else if k == 1 { 0.30 } else { 0.0 };
+                m.push_vert(p, Vec3::Y, al / TAU, t * ORBIT_FACE, MAT_PORCELAIN, ao, B_HEAD, seam);
+            }
+            for &rho in FACE_RHO.iter() {
+                let (p, n, ao) = face(rho);
+                face_normals.push(n);
+                m.push_vert(p, n, al / TAU, rho, MAT_PORCELAIN, ao, B_HEAD, 0.0);
+            }
+        }
+        for ia in 0..N_A {
+            let ib = (ia + 1) % N_A;
+            for k in 0..rings - 1 {
+                let a = base + (ia * rings + k) as u32;
+                let b = base + (ib * rings + k) as u32;
+                m.quad(a, a + 1, b + 1, b);
+            }
+        }
+        m.recompute_normals_range(base, i_start);
+        m.ensure_radial_outward(base, i_start, e.sub(Vec3::new(0.0, 0.0, 0.04)));
+        // Face rings take the analytic face normal so they melt into the shell shading.
+        for (i, n) in face_normals.iter().enumerate() {
+            let (ia, k) = (i / FACE_RHO.len(), LID_T.len() + i % FACE_RHO.len());
+            let o = (base as usize + ia * rings + k) * STRIDE_F32;
+            m.verts[o + 3] = n.x;
+            m.verts[o + 4] = n.y;
+            m.verts[o + 5] = n.z;
+        }
+    }
+}
+
 /// Unified high-resolution optical glass eyeball spheres (entire iris, limbal ring, radial
 /// collagen fibers & live-dilating pupil are shaded procedurally in PBR_FS for razor-sharp
-/// optical clarity with ZERO triangle stepping!) + thick beveled almond porcelain eyelids.
+/// optical clarity with ZERO triangle stepping!) + clamshell porcelain blink lids.
 fn build_eyes_and_lids(m: &mut Mesh) {
     let configs = [
         (-1.0f32, B_EYE_L, B_LID_UP_L, B_LID_LO_L),
@@ -501,15 +660,16 @@ fn build_eyes_and_lids(m: &mut Mesh) {
     for (side, eye_bone, lid_up, lid_lo) in configs {
         let r = EYE_RADIUS;
         let base = m.vertex_count();
-        let cols = 49;
-        let rows = 36;
+        let segs = 64;
+        let cols = segs + 1;
+        let rows = 40;
         for j in 0..=rows {
             let v = j as f32 / rows as f32; // 0 = front optical axis (+Z), 1 = back (-Z)
             let phi = v * PI;
             let sp = phi.sin();
             let cp = phi.cos();
             for i in 0..cols {
-                let u = i as f32 / 48.0;
+                let u = i as f32 / segs as f32;
                 let th = u * TAU;
                 let nx = sp * th.cos();
                 let ny = sp * th.sin();
@@ -528,83 +688,35 @@ fn build_eyes_and_lids(m: &mut Mesh) {
             }
         }
         for j in 0..rows {
-            for i in 0..48 {
+            for i in 0..segs {
                 let a = base + (j * cols + i) as u32;
                 m.quad(a, a + cols as u32, a + cols as u32 + 1, a + 1);
             }
         }
-        m.ensure_radial_outward(base, m.indices.len() - rows * 48 * 6, Vec3::ZERO);
+        m.ensure_radial_outward(base, m.indices.len() - rows * segs * 6, Vec3::ZERO);
 
-        // Sculpted beveled almond porcelain eyelids hugging the eyeball and tucking smoothly into socket
-        let build_almond_lid = |m: &mut Mesh, bone: u32, is_upper: bool| {
+        // Clamshell blink lids: thin spherical porcelain shells sliding between the eyeball and
+        // the mask margin. At rest the edge hides just behind the margin; the rig rotates them
+        // about the eye centre (rot_x) to blink and to follow the gaze, so they never intersect.
+        let build_lid = |m: &mut Mesh, bone: u32, upper: bool| {
             let l_base = m.vertex_count();
             let l_i = m.indices.len();
-            let seg_u = 32usize;
-            let seg_v = 12usize;
+            let seg_u = 40usize;
+            let seg_v = 14usize;
             let l_cols = seg_u + 1;
-            let tilt_sign = side; // outer corner tilts slightly upward for natural serene gaze
-
+            let radius = if upper { R_LID_UP } else { R_LID_LO };
+            let far = if upper { 1.35f32 } else { -1.25f32 };
             for j in 0..=seg_v {
-                let v = j as f32 / seg_v as f32; // 0 = lid margin edge, 1 = deep brow/cheek fold
+                let v = j as f32 / seg_v as f32; // 0 = lid edge .. 1 = hidden far end
                 for i in 0..=seg_u {
-                    let u = i as f32 / seg_u as f32;
-                    let s = (u - 0.5) * 2.0; // -1 inner/left, +1 outer/right
-                    let s_out = s * tilt_sign;
-                    let arch = (1.0 - s * s).max(0.0).sqrt();
-
-                    let lon = s * 0.86;
-                    let canthal_lift = 0.060 * s_out;
-                    // Calm serene almond gaze: upper lid barely kisses upper iris rim (image-1/2)
-                    let margin_lat = if is_upper {
-                        0.02 + 0.27 * arch.powf(0.84) + canthal_lift
-                    } else {
-                        -0.01 - 0.24 * arch.powf(0.86) + canthal_lift
-                    };
-                    let fold_lat = if is_upper {
-                        0.64 + 0.26 * arch
-                    } else {
-                        -0.52 - 0.22 * arch
-                    };
-                    let lat = margin_lat + (fold_lat - margin_lat) * v;
-
-                    // Sleek flush lid margin blending seamlessly into orbital rim (no bulging ring)
-                    let r_lid = if j == 0 {
-                        r + 0.0002
-                    } else if j == 1 {
-                        r + 0.0007
-                    } else {
-                        r + 0.0007 - 0.0038 * v * v
-                    };
-
-                    let nx = lat.cos() * lon.sin();
-                    let ny = lat.sin();
-                    let nz = lat.cos() * lon.cos();
-                    let seam = if j == 0 {
-                        0.92
-                    } else if j == 1 {
-                        0.28
-                    } else if is_upper && j == seg_v - 1 {
-                        0.36
-                    } else {
-                        0.0
-                    };
-                    let ao = if j == 0 {
-                        0.14
-                    } else if j == 1 {
-                        0.62
-                    } else {
-                        0.94 - 0.18 * v
-                    };
-                    m.push_vert(
-                        Vec3::new(nx * r_lid, ny * r_lid, nz * r_lid),
-                        Vec3::new(nx, ny, nz),
-                        u,
-                        v,
-                        MAT_PORCELAIN,
-                        ao,
-                        bone,
-                        seam,
-                    );
+                    let s = (i as f32 / seg_u as f32 - 0.5) * 2.3; // runs past both corners
+                    let edge = if upper { margin_lat(s, true) + 0.03 } else { margin_lat(s, false) - 0.03 };
+                    let lat = edge + (far - edge) * v.powf(1.5);
+                    let d = eye_dir(side, LID_LON * s, lat);
+                    // Rolled edge: the rim row tucks 0.2 mm toward the eyeball; soft AO, no second lash line.
+                    let rr = if j == 0 { radius - 0.0002 } else { radius };
+                    let ao = if j == 0 { 0.50 } else if j == 1 { 0.74 } else { 0.92 };
+                    m.push_vert(d.scale(rr), d, i as f32 / seg_u as f32, v, MAT_PORCELAIN, ao, bone, 0.0);
                 }
             }
             for j in 0..seg_v {
@@ -613,11 +725,10 @@ fn build_eyes_and_lids(m: &mut Mesh) {
                     m.quad(a, a + 1, a + l_cols as u32 + 1, a + l_cols as u32);
                 }
             }
-            m.recompute_normals_range(l_base, l_i);
             m.ensure_radial_outward(l_base, l_i, Vec3::ZERO);
         };
-        build_almond_lid(m, lid_up, true);
-        build_almond_lid(m, lid_lo, false);
+        build_lid(m, lid_up, true);
+        build_lid(m, lid_lo, false);
     }
 }
 
@@ -825,8 +936,8 @@ fn build_thorax(m: &mut Mesh) {
             let width = 0.104 + 0.064 * rib_swell - 0.108 * trap_in.powf(1.22);
             let depth = 0.074 + 0.032 * rib_swell - 0.044 * trap_in.powf(1.22);
 
-            // Gentle epigastric arch at bottom of ribcage meeting overlapped upper ab plate cleanly
-            let bottom_arch = 0.006 * smoothstep(0.0, 0.75, cz) * (1.0 - smoothstep(0.0, 0.65, ax)) * (1.0 - v);
+            // Broad epigastric arch: the plate's lower edge rises over the abdomen like image-2.
+            let bottom_arch = 0.034 * smoothstep(0.0, 0.75, cz) * (1.0 - smoothstep(0.0, 0.85, ax)).powf(0.8) * (1.0 - v);
             let y_base = 0.002 + v * 0.242 + bottom_arch;
             // Slight sternal notch dip at front neck collar
             let y_adj = y_base - 0.022 * smoothstep(0.84, 1.0, v) * smoothstep(0.10, 0.90, cz);
@@ -947,8 +1058,8 @@ fn build_thorax(m: &mut Mesh) {
 fn build_abdomen_and_pelvis(m: &mut Mesh) {
     // Recessed elliptical carbon core (strictly INSIDE porcelain plates so obliques show on sides only!)
     for &(bone, rx_b, rz_b, y_lo, h) in &[
-        (B_AB_LOWER, 0.080f32, 0.058f32, -0.022f32, 0.118f32),
-        (B_AB_MID, 0.084f32, 0.062f32, -0.018f32, 0.120f32),
+        (B_AB_LOWER, 0.072f32, 0.058f32, -0.022f32, 0.118f32),
+        (B_AB_MID, 0.076f32, 0.062f32, -0.018f32, 0.120f32),
     ] {
         m.add_lofted_shell(36, 18, bone, MAT_CARBON_RIB, true, true, |th, v| {
             let rib = (v * 9.0 * TAU).sin();
@@ -961,8 +1072,9 @@ fn build_abdomen_and_pelvis(m: &mut Mesh) {
 
     // Sleek arched porcelain abdominal chevron plates overlapping smoothly into thorax (zero gap!)
     for &(bone, y_lo, y_hi, w_bot, w_top, d_bot, d_top) in &[
-        (B_AB_LOWER, -0.018f32, 0.094f32, 0.094f32, 0.097f32, 0.075f32, 0.077f32),
-        (B_AB_MID, -0.014f32, 0.120f32, 0.097f32, 0.105f32, 0.077f32, 0.082f32),
+        // Narrow waist (image-2/3); the upper plate tucks inside the chest plate's arched edge.
+        (B_AB_LOWER, -0.018f32, 0.094f32, 0.090f32, 0.086f32, 0.075f32, 0.076f32),
+        (B_AB_MID, -0.014f32, 0.120f32, 0.086f32, 0.094f32, 0.076f32, 0.072f32),
     ] {
         m.add_lofted_shell(56, 22, bone, MAT_PORCELAIN, true, true, |th, v| {
             let sx = th.sin();
@@ -1031,10 +1143,11 @@ fn build_abdomen_and_pelvis(m: &mut Mesh) {
     m.recompute_normals_range(p_start, p_i);
     m.ensure_radial_outward(p_start, p_i, Vec3::new(0.0, -0.010, 0.0));
 
-    // Inner dark titanium hip-bridge core + recessed spherical hip gimbals
+    // Inner dark titanium hip-bridge core + recessed spherical hip gimbals. The gimbal stays inside
+    // the thigh dome and shows only as the dark groin crease of image-2.
     m.add_ellipsoid(
         Vec3::new(0.0, -0.028, 0.0),
-        Vec3::new(0.098, 0.052, 0.054),
+        Vec3::new(0.074, 0.052, 0.054),
         28,
         18,
         MAT_TITANIUM_DARK,
@@ -1043,21 +1156,9 @@ fn build_abdomen_and_pelvis(m: &mut Mesh) {
         0.25,
     );
     for side in [-1.0f32, 1.0] {
-        m.add_capsule(
-            Vec3::new(side * 0.118, 0.036, 0.038),
-            Vec3::new(side * 0.104, 0.018, 0.068),
-            0.0012,
-            0.0012,
-            8,
-            6,
-            MAT_MICRO_LIGHT,
-            1.0,
-            B_PELVIS,
-            0.0,
-        );
         m.add_ellipsoid(
             Vec3::new(side * HIP_X, HIP_Y_OFF, 0.0),
-            Vec3::new(0.048, 0.048, 0.048),
+            Vec3::new(0.026, 0.026, 0.026),
             26,
             18,
             MAT_TITANIUM_DARK,
@@ -1238,27 +1339,20 @@ fn build_legs(m: &mut Mesh) {
         (-1.0f32, B_THIGH_L, B_SHIN_L, B_FOOT_L),
         (1.0f32, B_THIGH_R, B_SHIN_R, B_FOOT_R),
     ] {
-        // Dark titanium thigh inner core (tucked cleanly inside upper shell -> zero specks!)
+        // Dark titanium thigh inner core, starting below the narrow hip dome so its rim never pokes out.
         m.add_lathe(Vec3::ZERO, 36, 18, b_th, MAT_TITANIUM_DARK, |t| {
-            (0.051 - 0.016 * t, -0.028 - t * (THIGH_LEN - 0.028), 0.58, 0.22)
+            (0.051 - 0.016 * t, -0.060 - t * (THIGH_LEN - 0.060), 0.58, 0.22)
         });
-        m.add_ellipsoid(
-            Vec3::new(-side * 0.032, -0.072, 0.018),
-            Vec3::new(0.028, 0.068, 0.046),
-            20,
-            14,
-            MAT_CHROME_SATIN,
-            0.84,
-            b_th,
-            0.14,
-        );
 
         // Contoured athletic porcelain thigh shell with rounded femoral dome meeting hip gimbal cleanly
         m.add_lofted_shell(56, 36, b_th, MAT_PORCELAIN, true, true, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
             let outer = (sx * side).max(0.0);
-            let y_top = -0.008 + 0.036 * outer * (1.0 - smoothstep(0.55, 1.0, cz.abs()));
+            let inner = (-sx * side).max(0.0);
+            // Top edge: low at the crotch, high over the front and outer hip so the gimbal hides
+            // behind it and only a dark groin V shows, like image-2.
+            let y_top = 0.016 + 0.018 * outer.sqrt() * (1.0 - smoothstep(0.70, 1.0, cz.abs())) - 0.024 * inner.sqrt();
             let y_bot = -THIGH_LEN + 0.022;
             let y = y_top + v * (y_bot - y_top);
 
@@ -1268,8 +1362,8 @@ fn build_legs(m: &mut Mesh) {
             let taper = 1.0 - 0.36 * v;
             let quad_swell = 0.016 * gauss(v, 0.38, 0.28) * smoothstep(-0.1, 0.90, cz);
             let ham_swell = 0.011 * gauss(v, 0.42, 0.28) * smoothstep(0.0, -0.90, cz);
-            let rx = (0.072 * taper + 0.012 * (v * PI).sin()) * (0.48 + 0.52 * hip_dome) * knee_tuck;
-            let rz = (0.076 * taper + quad_swell + ham_swell) * (0.50 + 0.50 * hip_dome) * knee_tuck;
+            let rx = (0.072 * taper + 0.012 * (v * PI).sin()) * (0.60 + 0.40 * hip_dome) * knee_tuck;
+            let rz = (0.076 * taper + quad_swell + ham_swell) * (0.62 + 0.38 * hip_dome) * knee_tuck;
             let z_off = 0.008 * smoothstep(0.0, 0.55, v) - 0.004;
             let x_off = side * 0.006 * (1.0 - v);
 
@@ -1436,3 +1530,30 @@ fn build_dynamic_struts(m: &mut Mesh) {
     m.add_unit_rod(12, MAT_CARBON_RIB, 0.72, B_NECK_TENDON_R, true);
     m.add_unit_rod(12, MAT_CHROME_SATIN, 0.85, B_SPINE_CORE, false);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eye_orbit_face_points_solve_onto_the_shell() {
+        for side in [-1.0f32, 1.0] {
+            for ia in 0..48 {
+                let al = ia as f32 / 48.0 * TAU;
+                let ay = if al.sin() >= 0.0 { ORBIT_AUP } else { ORBIT_ADN };
+                for rho in [ORBIT_FACE, 0.86, 1.0] {
+                    let tx = side * (ORBIT_CX + ORBIT_AX * rho * al.cos());
+                    let ty = ORBIT_CY + ay * rho * al.sin();
+                    let (u, v) = head_uv_at(tx, ty);
+                    let p = head_point(u, v).p;
+                    let err = ((p.x - tx).powi(2) + (p.y - ty).powi(2)).sqrt();
+                    assert!(err < 2e-5, "Newton miss {err} at side {side} alpha {al} rho {rho}");
+                    assert!(p.z > 0.05, "solved onto the wrong side of the head: z {}", p.z);
+                    let n = head_normal(u, v);
+                    assert!(n.z > 0.3 && (n.len() - 1.0).abs() < 1e-3, "face normal not outward: {n:?}");
+                }
+            }
+        }
+    }
+}
+

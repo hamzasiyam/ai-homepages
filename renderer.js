@@ -212,7 +212,7 @@ uniform float uIrisAperture;
 uniform float uTelemetryPulse;
 uniform vec2 uFootL;
 uniform vec2 uFootR;
-uniform sampler2D uShadowMap;
+uniform highp sampler2DShadow uShadowMap;
 
 out vec4 outColor;
 
@@ -303,8 +303,8 @@ float sampleShadow(vec4 lightPos, float NdotL) {
     float rad = sqrt(fi / 16.0);
     float ang = fi * golden;
     vec2 off = vec2(cos(ang), sin(ang)) * rad * texel;
-    float d = texture(uShadowMap, proj.xy + off).r;
-    sum += (proj.z - bias <= d) ? 1.0 : 0.0;
+    // Hardware bilinear depth compare per tap: no shadow-texel stair-steps on grazing faces.
+    sum += texture(uShadowMap, vec3(proj.xy + off, proj.z - bias));
   }
   return sum / 16.0;
 }
@@ -335,6 +335,11 @@ float evalPanelSeam(vec3 p, float boneF, float aa) {
       s = max(s, panelLine(p.y - jawY, 0.00050, aa) * smoothstep(0.024, 0.032, ax) * smoothstep(0.056, 0.046, p.z) * outEar);
       float cheekY = 0.098 - (0.050 - p.z) * 0.18;
       s = max(s, panelLine(p.y - cheekY, 0.00046, aa) * smoothstep(0.034, 0.044, ax) * smoothstep(0.056, 0.046, p.z) * outEar);
+    }
+    // Mouth parting line: crisp analytic curve over the soft lip volumes, fading at the corners
+    if (p.z > 0.05 && ax < 0.025) {
+      float mouthY = 0.0430 - 0.0011 * (ax / 0.022) * (ax / 0.022);
+      s = max(s, panelLine(p.y - mouthY, 0.00030, aa) * smoothstep(0.025, 0.015, ax));
     }
     if (p.z < -0.022) {
       float occY = 0.128 + (p.z + 0.022) * 0.34;
@@ -501,23 +506,23 @@ void main() {
     // Procedural Razor-Sharp Optical Eye (sclera + dark limbus + radial fibers + catchlights)
     float phi = vUv.y * PI; // 0 = optical front pole (+Z)
     float ang = vUv.x * 2.0 * PI;
-    float pupilR = clamp(0.215 - (uIrisAperture - 1.0) * 0.08, 0.14, 0.25);
-    float irisOuter = 0.555;
+    float pupilR = clamp(0.150 - (uIrisAperture - 1.0) * 0.06, 0.10, 0.19);
+    float irisOuter = 0.420;
     float aa = max(fwidth(phi), 0.006);
 
     float inIris = 1.0 - smoothstep(irisOuter - aa, irisOuter + aa, phi);
     float inPupil = 1.0 - smoothstep(pupilR - aa, pupilR + aa, phi);
     float irisT = clamp((phi - pupilR) / max(irisOuter - pupilR, 0.05), 0.0, 1.0);
 
-    // Intricate monochrome radial collagen stroma
-    float fiber = 0.5 + 0.5 * sin(ang * 36.0 + sin(ang * 9.0) * 0.85);
-    float fiberFine = 0.5 + 0.5 * sin(ang * 82.0 - irisT * 6.0);
-    float radial = mix(0.42, 1.0, fiber * 0.62 + fiberFine * 0.38);
+    // Fine monochrome radial stroma over a deep graphite iris
+    float fiber = 0.5 + 0.5 * sin(ang * 48.0 + sin(ang * 7.0) * 1.2);
+    float fiberFine = 0.5 + 0.5 * sin(ang * 131.0 + irisT * 5.0);
+    float radial = mix(0.68, 1.0, fiber * 0.55 + fiberFine * 0.45);
 
-    // Crisp outer dark obsidian limbal ring -> luminous platinum-silver inner collarette
-    float limbus = smoothstep(0.62, 0.96, irisT);
-    vec3 irisCol = mix(vec3(0.76, 0.78, 0.82), vec3(0.14, 0.16, 0.19), irisT * 0.76) * radial;
-    irisCol = mix(irisCol, vec3(0.035, 0.040, 0.046), limbus * 0.96);
+    // Smoky silver inner iris -> deep graphite -> crisp obsidian limbal ring
+    float limbus = smoothstep(0.80, 1.0, irisT);
+    vec3 irisCol = mix(vec3(0.34, 0.35, 0.37), vec3(0.075, 0.08, 0.09), smoothstep(0.0, 0.80, irisT)) * radial;
+    irisCol = mix(irisCol, vec3(0.018, 0.02, 0.024), limbus * 0.92);
 
     // Sclera gently shadowed near orbital corners so eyeballs sit deeply in socket
     float scleraShade = 1.0 - smoothstep(0.56, 1.12, phi) * 0.62;
@@ -529,13 +534,12 @@ void main() {
     clearcoat = 1.0;
     clearcoatRough = 0.014;
 
-    // Subtle monochrome inner collarette glow + crisp corneal softbox catchlights
-    float ringGlow = exp(-pow((irisT - 0.24) / 0.16, 2.0)) * inIris * (1.0 - inPupil);
-    vec2 glintPos = vec2(cos(ang), sin(ang)) * phi;
-    float glint1 = exp(-dot(glintPos - vec2(0.13, 0.16), glintPos - vec2(0.13, 0.16)) * 260.0);
-    float glint2 = exp(-dot(glintPos - vec2(-0.18, -0.11), glintPos - vec2(-0.18, -0.11)) * 480.0);
-    emissive = vec3(0.42 + 0.58 * uTelemetryPulse) * ringGlow * (0.60 + 0.40 * fiber)
-      + vec3(1.90) * glint1 + vec3(0.75) * glint2;
+    // Thin luminous optical ring (monochrome take on the references' glowing irises). It brightens
+    // with uTelemetryPulse, which jumps when the gaze locks onto a hovered menu item.
+    float ringGlow = exp(-pow((irisT - 0.30) / 0.075, 2.0)) * inIris * (1.0 - inPupil);
+    float haze = exp(-pow((irisT - 0.30) / 0.24, 2.0)) * inIris * (1.0 - inPupil);
+    emissive = vec3(0.55 + 1.35 * uTelemetryPulse) * ringGlow * (0.78 + 0.22 * fiber)
+      + vec3(0.10 + 0.16 * uTelemetryPulse) * haze;
   } else if (mat == 5) {
     float irisRing = sin((vUv.y * 22.0 - uIrisAperture * 1.6) * PI) * 0.5 + 0.5;
     albedo = vec3(0.92);
@@ -807,10 +811,12 @@ export class HumanoidRenderer {
     this.shadowTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 2048, 2048, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
 
     this.shadowFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
