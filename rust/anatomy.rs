@@ -4,7 +4,7 @@
 //! recessed dark orbital sockets with beveled almond eyelids, conformal ear-hub collars,
 //! athletic tapered torso/waist/pelvis geometry, and machined rotary joints.
 
-use crate::math::{clamp, gauss, gauss2, smoothstep, Vec3};
+use crate::math::{bezier3, clamp, gauss, gauss2, smoothstep, Vec3};
 use crate::mesh::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -470,7 +470,7 @@ fn build_head(m: &mut Mesh) {
             m.quad(a, a + 1, a + cols as u32 + 1, a + cols as u32);
         }
     }
-    m.recompute_normals_range(v_start, i_start);
+    m.recompute_wrapped_normals(v_start, i_start, cols);
     m.ensure_radial_outward(v_start, i_start, Vec3::new(0.0, 0.104, -0.005));
     // Sink only after the normals: rim vertices keep the face shading, not the sink slope's.
     for (k, s) in sink.iter().enumerate() {
@@ -1038,7 +1038,7 @@ fn build_thorax(m: &mut Mesh) {
             m.quad(a, a + 1, a + (nu + 1) as u32 + 1, a + (nu + 1) as u32);
         }
     }
-    m.recompute_normals_range(c_start, c_i);
+    m.recompute_wrapped_normals(c_start, c_i, nu + 1);
     m.ensure_radial_outward(c_start, c_i, Vec3::new(0.0, 0.128, 0.0));
 
     // 3. Porcelain collar plate filling the cuirass neck opening (centre z ~0.010, ~0.058 wide)
@@ -1183,7 +1183,7 @@ fn build_abdomen_and_pelvis(m: &mut Mesh) {
             m.quad(a, a + 1, a + (nu + 1) as u32 + 1, a + (nu + 1) as u32);
         }
     }
-    m.recompute_normals_range(p_start, p_i);
+    m.recompute_wrapped_normals(p_start, p_i, nu + 1);
     m.ensure_radial_outward(p_start, p_i, Vec3::new(0.0, -0.010, 0.0));
 
     // Inner dark titanium hip-bridge core + recessed spherical hip gimbals. The gimbal stays inside
@@ -1442,9 +1442,9 @@ fn build_hand(m: &mut Mesh, side: f32, b_ha: u32, b_fg: u32) {
     }
 }
 
-/// Sculpted athletic thighs. The front of the thigh is the patella: it fairs onto
-/// the knee drum and stops there, open. The sides stay short so the bearing rings show.
-/// A separate ellipsoid used to sit in the gap and read as a ball.
+/// Sculpted athletic legs. The front of the thigh is the patella: it fairs onto
+/// the knee drum and ends inside the shin's cradle. The sides stay short so the bearing
+/// rings show. A separate ellipsoid used to sit in the gap and read as a ball.
 fn build_legs(m: &mut Mesh) {
     for (side, b_th, b_sh, b_ft) in [
         (-1.0f32, B_THIGH_L, B_SHIN_L, B_FOOT_L),
@@ -1459,7 +1459,7 @@ fn build_legs(m: &mut Mesh) {
         // outside the joint, so the top is closed when seen from above the pelvis. The old
         // flat cap across the scalloped rim was a knife-edge opening. The crown sits outside
         // the joint; the medial wall stays lower, and the gap between the two domes is the groin V.
-        m.add_lofted_shell(56, 40, b_th, MAT_PORCELAIN, false, false, |th, v| {
+        m.add_lofted_shell(56, 56, b_th, MAT_PORCELAIN, false, false, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
             let outer = (sx * side).max(0.0);
@@ -1467,17 +1467,19 @@ fn build_legs(m: &mut Mesh) {
             let y_rim = 0.010
                 + 0.014 * outer.sqrt() * (1.0 - smoothstep(0.72, 1.0, cz.abs()))
                 - 0.020 * inner.sqrt();
-            // Front runs down the drum face until the shin takes over. Sides stop
-            // above the bearing rings. front^2 is flat at the sides, so the hem
-            // height does not crease there.
+            // Front runs down the drum face far enough to stay under the shin's rim at
+            // full bend. Sides stop above the bearing rings. front^2 is flat at the
+            // sides, so the hem height does not crease there.
             let front = smoothstep(0.12, 0.62, cz);
             let knee_y = -THIGH_LEN;
-            let y_bot = knee_y + 0.022 - 0.058 * front * front;
+            let y_bot = knee_y + 0.022 - 0.063 * front * front;
             const DOME: f32 = 0.18;
+            const HEM: f32 = 54.0 / 56.0;
             let (vb, ang) = if v < DOME {
                 (0.0, (1.0 - v / DOME) * FRAC_PI_2)
             } else {
-                ((v - DOME) / (1.0 - DOME), 0.0)
+                // Rows close up toward the knee, where the plate curves the most.
+                (1.0 - (1.0 - (v - DOME) / (HEM - DOME)).max(0.0).powf(1.4), 0.0)
             };
             let y_body = y_rim + vb * (y_bot - y_rim);
             let knee_tuck = 1.0 - 0.12 * smoothstep(0.86, 1.0, vb) * (1.0 - front);
@@ -1505,6 +1507,7 @@ fn build_legs(m: &mut Mesh) {
             };
             // Settle the front onto the drum. The swell is the kneecap; it is gone
             // at the hem, so the edge lies on the metal and its normal is not a lid.
+            let mut ao = clamp(0.96 - 0.22 * inner * (1.0 - vb), 0.62, 1.0);
             if v >= DOME {
                 let settle = smoothstep(knee_y + 0.050, knee_y + 0.002, p.y) * front;
                 if settle > 0.0 {
@@ -1515,8 +1518,22 @@ fn build_legs(m: &mut Mesh) {
                     let z_target = z_drum + swell;
                     p.z += (z_target - p.z) * settle;
                 }
+                // Contact occlusion where the plate dips into the shin's cradle.
+                ao -= 0.40 * front * smoothstep(knee_y - 0.006, knee_y - 0.030, p.y);
             }
-            (p, clamp(0.96 - 0.22 * inner * (1.0 - vb), 0.62, 1.0), 0.0)
+            // Past the hem the side edges turn in to the drum: left floating, they show the
+            // background through the hollow plate. The centre ends inside the cradle, so it
+            // only runs on along the drum.
+            if v > HEM {
+                let (t, dy) = ((v - HEM) / (1.0 - HEM), p.y - knee_y);
+                let turn = smoothstep(0.012, 0.022, p.x.abs());
+                let metal = 0.0434 - (p.x.abs() - 0.037).max(0.0);
+                let r = dy.hypot(p.z);
+                let r_in = r - (r - metal).max(0.0) * t * turn;
+                let a = dy.atan2(p.z.abs()) - 0.03 * t * (1.0 - turn);
+                p = Vec3::new(p.x, knee_y + r_in * a.sin(), p.z.signum() * r_in * a.cos());
+            }
+            (p, ao, 0.0)
         });
         m.add_capsule(
             Vec3::new(side * 0.076, -0.14, 0.016),
@@ -1548,26 +1565,53 @@ fn build_legs(m: &mut Mesh) {
                 0.18,
             );
         }
-        // Sculpted shin & athletic calf gastrocnemius swell with smooth top/ankle rounding
+        // Dark core. Only its lower end shows, between the shin and the ankle drum.
         m.add_lathe(Vec3::ZERO, 32, 18, b_sh, MAT_TITANIUM_DARK, |t| {
-            (0.038 - 0.012 * t, -0.010 - t * (SHIN_LEN - 0.010), 0.56, 0.22)
+            (0.034 - 0.008 * t, -0.110 - t * (SHIN_LEN - 0.110), 0.56, 0.22)
         });
-        m.add_lofted_shell(52, 32, b_sh, MAT_PORCELAIN, true, true, |th, v| {
-            let sx = th.sin();
-            let cz = th.cos();
-            let y = -0.014 - v * (SHIN_LEN - 0.034);
-            let top_round = 0.72 + 0.28 * smoothstep(0.0, 0.12, v).powf(0.6);
-            let calf = gauss(v, 0.28, 0.23) * smoothstep(0.05, -0.88, cz);
-            let shin_crest = gauss(sx.abs(), 0.0, 0.26) * smoothstep(0.15, 0.90, cz);
-            let rx = (0.053 - 0.018 * v + 0.012 * calf) * top_round;
-            let rz = (0.053 - 0.018 * v + 0.026 * calf + 0.005 * shin_crest) * top_round;
-            let z_shift = -0.016 * calf + 0.006 * (1.0 - v);
-            let seam = 0.0f32;
-            (
-                Vec3::new(sx * rx, y, cz * rz + z_shift),
-                0.95,
-                seam,
-            )
+
+        // Sculpted shin & athletic calf. The top closes in a seat concentric with the knee axis,
+        // so the drum and the patella turn inside it at every flexion (10..38 degrees) with the
+        // same clearance: 2 mm outside the patella plate, stepping in under the bearing rings.
+        // renderer.js draws the dark joint line on the inner half of the rim at the same radius.
+        let seat = |x: f32, z: f32| {
+            let r = 0.0478 - 0.0063 * smoothstep(0.034, 0.048, x.abs());
+            Vec3::new(x, -(r * r - z * z).sqrt(), z)
+        };
+        const SEAT: f32 = 8.0 / 48.0;
+        const RIM: f32 = 13.0 / 48.0;
+        m.add_lofted_shell(64, 48, b_sh, MAT_PORCELAIN, false, true, |th, v| {
+            let (sx, cz) = th.sin_cos();
+            // The rim follows a squarish ellipse, so in front it arches over the patella hem.
+            let (ex, ez) = (0.0492 * sexp(sx, 2.5), 0.0440 * sexp(cz, 2.5));
+            // The shader's line fades where the rim turns edge-on, which left white specks along
+            // its crown. The seam channel does not depend on the view, so it holds the line there.
+            let seam = smoothstep(0.044, 0.036, ex.abs());
+            if v < SEAT {
+                let s = v / SEAT;
+                return (seat(ex * s, ez * s), 0.30, seam);
+            }
+            let edge = seat(ex, ez);
+            let out = Vec3::new(ex / 0.0492f32.powi(2), 0.0, ez / 0.0440f32.powi(2)).norm();
+            let lip = edge.add(out.scale(0.0024)).sub(Vec3::Y.scale(0.0012));
+            if v < RIM {
+                let t = (v - SEAT) / (RIM - SEAT);
+                let rise = edge.sub(seat(ex * 0.96, ez * 0.96)).norm();
+                let fall = out.scale(0.45).sub(Vec3::Y).norm();
+                let p = bezier3(edge, edge.add(rise.scale(0.0016)), lip.sub(fall.scale(0.0016)), lip, t);
+                return (p, 0.30 + 0.65 * t, seam * smoothstep(1.0, 0.6, t));
+            }
+            let u = (v - RIM) / (1.0 - RIM);
+            let y = lip.y - (SHIN_LEN - 0.020 + lip.y) * u.powf(1.7);
+            let h = (-0.014 - y) / (SHIN_LEN - 0.034);
+            let calf = gauss(h, 0.28, 0.23) * smoothstep(0.05, -0.88, cz);
+            let shin_crest = gauss(sx, 0.0, 0.26) * smoothstep(0.15, 0.90, cz);
+            let rx = 0.053 - 0.018 * h + 0.012 * calf;
+            let rz = 0.053 - 0.018 * h + 0.026 * calf + 0.005 * shin_crest;
+            let wall = Vec3::new(sx * rx, y, cz * rz - 0.016 * calf + 0.006 * (1.0 - h));
+            // The rim flares into the full section over the first 55 mm.
+            let k = 1.0 - clamp((lip.y - y) / 0.055, 0.0, 1.0);
+            (wall.lerp(Vec3::new(lip.x, y, lip.z), k * k), 0.95, 0.0)
         });
 
         // Refined ankle rotary gimbal + flush brushed aluminum bearing caps (inside the foot width)

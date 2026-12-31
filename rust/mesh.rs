@@ -106,6 +106,28 @@ impl Mesh {
 
     /// Recompute smooth vertex normals across a slice of vertices and indices added since `v_start`/`i_start`.
     pub fn recompute_normals_range(&mut self, v_start: u32, i_start: usize) {
+        self.sum_face_normals(v_start, i_start);
+        self.normalize_normals(v_start);
+    }
+
+    /// The same for a wrapped grid, which stores its first column twice (u = 0 and u = 1). Both
+    /// copies take the faces of both sides, or the shading breaks along that column.
+    pub fn recompute_wrapped_normals(&mut self, v_start: u32, i_start: usize, cols: usize) {
+        self.sum_face_normals(v_start, i_start);
+        let rows = (self.vertex_count() - v_start) as usize / cols;
+        for j in 0..rows {
+            let a = (v_start as usize + j * cols) * STRIDE_F32 + 3;
+            let b = a + (cols - 1) * STRIDE_F32;
+            for k in 0..3 {
+                let n = self.verts[a + k] + self.verts[b + k];
+                self.verts[a + k] = n;
+                self.verts[b + k] = n;
+            }
+        }
+        self.normalize_normals(v_start);
+    }
+
+    fn sum_face_normals(&mut self, v_start: u32, i_start: usize) {
         let v_end = self.vertex_count();
         for v in v_start..v_end {
             let o = v as usize * STRIDE_F32;
@@ -130,7 +152,10 @@ impl Mesh {
             }
             i += 3;
         }
-        for v in v_start..v_end {
+    }
+
+    fn normalize_normals(&mut self, v_start: u32) {
+        for v in v_start..self.vertex_count() {
             let o = v as usize * STRIDE_F32;
             let n = Vec3::new(self.verts[o + 3], self.verts[o + 4], self.verts[o + 5]);
             let l = n.len();
@@ -219,7 +244,7 @@ impl Mesh {
                 self.quad(a, b, c, d);
             }
         }
-        self.recompute_normals_range(v_start, i_start);
+        self.recompute_wrapped_normals(v_start, i_start, cols);
         self.ensure_radial_outward(v_start, i_start, center);
     }
 
@@ -434,7 +459,7 @@ impl Mesh {
                 self.quad(aa, bb, cc, dd);
             }
         }
-        self.recompute_normals_range(base, i_start);
+        self.recompute_wrapped_normals(base, i_start, cols);
         self.ensure_radial_outward(base, i_start, a.lerp(b, 0.5));
     }
 
@@ -486,7 +511,7 @@ impl Mesh {
                 self.quad(aa, dd, cc, bb);
             }
         }
-        self.recompute_normals_range(base, i_start);
+        self.recompute_wrapped_normals(base, i_start, cols);
     }
 
     /// Add a unit cylindrical segment (`y in [0, 1]`, `r = 1`) for dynamic bone-aligned pistons/rods.
@@ -524,7 +549,7 @@ impl Mesh {
                 self.quad(aa, bb, cc, dd);
             }
         }
-        self.recompute_normals_range(base, i_start);
+        self.recompute_wrapped_normals(base, i_start, cols);
         self.ensure_radial_outward(base, i_start, Vec3::new(0.0, 0.5, 0.0));
     }
 
@@ -590,7 +615,7 @@ impl Mesh {
                 self.tri(c_idx, a, a + 1);
             }
         }
-        self.recompute_normals_range(base, i_start);
+        self.recompute_wrapped_normals(base, i_start, cols);
         // Compute geometric centroid to guarantee outward winding regardless of +Y/-Y sweep
         let v_end = self.vertex_count();
         let mut cen = Vec3::ZERO;
@@ -740,6 +765,51 @@ mod tests {
             });
             let (bad, _, vol) = winding(&m, Vec3::new(0.05 + dir * 0.05, 0.2, 0.0));
             assert!(bad == 0 && (vol - exact).abs() < 0.01 * exact, "dir {dir}: volume {vol:e}, expected {exact:e}");
+        }
+    }
+
+    /// theta = 0 is the front of the figure, so an unwelded wrap column draws a crease down it.
+    #[test]
+    fn lofted_shell_is_smooth_across_the_wrap() {
+        let mut m = Mesh::default();
+        m.add_lofted_shell(24, 4, 0, 0.0, true, true, |th, v| (Vec3::new(th.sin(), -v, th.cos()), 1.0, 0.0));
+        for row in 1..4 {
+            for col in [0, 24] {
+                let o = (row * 25 + col) * STRIDE_F32;
+                let n = &m.verts[o + 3..o + 6];
+                assert!(n[2] > 0.9999, "row {row} column {col} normal leans off the front: {n:?}");
+            }
+        }
+    }
+
+    /// Where a shell closes to a point, one copy of the wrap column touches only empty triangles.
+    /// Its placeholder normal must not reach the copy that is drawn.
+    #[test]
+    fn wrapped_shells_keep_their_normals_at_the_poles() {
+        for dir in [-1.0f32, 1.0] {
+            let mut m = Mesh::default();
+            m.add_lofted_shell(24, 12, 0, 0.0, false, false, |th, v| {
+                let (r, y) = (v * std::f32::consts::PI).sin_cos();
+                (Vec3::new(r * th.sin(), dir * y, r * th.cos()), 1.0, 0.0)
+            });
+            m.add_lathe(Vec3::ZERO, 24, 13, 0, 0.0, |t| {
+                let (r, y) = (t * std::f32::consts::PI).sin_cos();
+                (r, dir * y, 1.0, 0.0)
+            });
+            let at = |i: u32, o: usize| {
+                let k = i as usize * STRIDE_F32 + o;
+                Vec3::new(m.verts[k], m.verts[k + 1], m.verts[k + 2])
+            };
+            for t in m.indices.chunks_exact(3) {
+                let face = at(t[1], 0).sub(at(t[0], 0)).cross(at(t[2], 0).sub(at(t[0], 0)));
+                if face.len() < 1e-4 {
+                    continue;
+                }
+                for &i in t {
+                    let lean = at(i, 3).dot(face.norm());
+                    assert!(lean > 0.9, "dir {dir}: normal at {:?} leans {lean} off its face", at(i, 0));
+                }
+            }
         }
     }
 }

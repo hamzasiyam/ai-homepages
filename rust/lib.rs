@@ -472,4 +472,73 @@ mod tests {
             assert!(buried == 0, "patella {bone} has {buried} verts buried in the drum");
         }
     }
+
+    /// The shin closes in a cradle concentric with the knee axis. A shin that pokes through the
+    /// patella has no joint line, and an open cuff shows the background through the leg.
+    #[test]
+    fn shin_cradles_the_knee_at_every_flexion() {
+        let mut eng = unsafe { Box::from_raw(engine_create()) };
+        let legs = [(anatomy::B_THIGH_L, anatomy::B_SHIN_L), (anatomy::B_THIGH_R, anatomy::B_SHIN_R)];
+        let mut porcelain: Vec<(u32, math::Vec3, f32)> = Vec::new(); // bone, local position, normal y
+        each_vert(&eng, |v| {
+            let bone = v[10] as u32;
+            let leg = legs.iter().any(|l| l.0 == bone || l.1 == bone);
+            if leg && (v[8] - mesh::MAT_PORCELAIN).abs() < 0.1 {
+                porcelain.push((bone, math::Vec3::new(v[0], v[1], v[2]), v[4]));
+            }
+        });
+        for (_, b_sh) in legs {
+            // The floor of the seat closes the shell right under the drum and faces up at it.
+            let floor = porcelain.iter().any(|(b, p, ny)| {
+                *b == b_sh && p.x.abs() < 0.002 && p.z.abs() < 0.002 && (-0.052..-0.045).contains(&p.y) && *ny > 0.98
+            });
+            assert!(floor, "shin {b_sh} is open under the knee drum");
+        }
+        for target in [-1, 0, 1, 2, 3, 4, 5] {
+            eng.rig.set_hover(target);
+            for _ in 0..240 {
+                eng.rig.step(1.0 / 60.0);
+            }
+            for (b_th, b_sh) in legs {
+                let th = eng.rig.bones[b_th as usize];
+                let sh = eng.rig.bones[b_sh as usize];
+                let knee = th.transform_point(math::Vec3::new(0.0, -anatomy::THIGH_LEN, 0.0));
+                let axis = |i: usize| math::Vec3::new(th.m[i], th.m[i + 1], th.m[i + 2]);
+                // Everything below is in the thigh frame about the knee: `below` is the angle past
+                // straight ahead, toward the floor.
+                let below = |y: f32, z: f32| (-y).atan2(z).to_degrees();
+                let (mut rim, mut hem, mut rim_r, mut bite) = (f32::MAX, f32::MIN, f32::MAX, f32::MAX);
+                for (bone, p, _) in &porcelain {
+                    if *bone == b_th {
+                        let y = p.y + anatomy::THIGH_LEN;
+                        if p.x.abs() < 0.012 && p.z > 0.010 && y < 0.0 {
+                            hem = hem.max(below(y, p.z));
+                        }
+                    } else if *bone == b_sh {
+                        let d = sh.transform_point(*p).sub(knee);
+                        let (x, y, z) = (d.dot(axis(0)).abs(), d.dot(axis(4)), d.dot(axis(8)));
+                        let r = (y * y + z * z).sqrt();
+                        // What turns inside the seat: patella plate, bevelled drum end, bearing ring.
+                        let solid = if x < 0.036 {
+                            0.0456
+                        } else if x < 0.0425 {
+                            0.044 - (x - 0.037).max(0.0)
+                        } else if x < 0.0515 {
+                            0.039
+                        } else {
+                            continue;
+                        };
+                        bite = bite.min(r - solid);
+                        if x < 0.012 && z > 0.0 && below(y, z) < rim {
+                            rim = below(y, z);
+                            rim_r = r;
+                        }
+                    }
+                }
+                assert!(bite > 0.0, "shin {b_sh} cuts {bite} m into the knee on {target}");
+                assert!(rim < hem - 1.0, "shin {b_sh} bares the patella hem on {target}: rim {rim} hem {hem}");
+                assert!(rim_r < 0.0456 + 0.005, "shin {b_sh} rim stands off the patella on {target}: {rim_r}");
+            }
+        }
+    }
 }

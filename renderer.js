@@ -388,7 +388,10 @@ float evalPanelSeam(vec3 p, float boneF, float aa) {
     s = max(s, panelLine(p.y - (-0.092 + p.z * 0.28), 0.00060, aa) * smoothstep(-0.04, -0.055, p.y));
     s = max(s, panelLine(p.y + 0.348, 0.00060, aa));
   } else if (b == 28 || b == 31) {
-    // Shin: lateral split line, ankle collar ring, rear calf midline
+    // Shin: knee joint line (on the cradle rim, concentric with the knee axis), lateral split line,
+    // ankle collar ring, rear calf midline
+    float plate = smoothstep(0.044, 0.036, ax);
+    s = max(s, panelLine(length(p.yz) - 0.0482 - 0.0004 * plate, 0.0010 + 0.0005 * plate, aa));
     s = max(s, panelLine(p.z - 0.002, 0.00058, aa) * smoothstep(0.022, 0.036, ax) * smoothstep(-0.04, -0.06, p.y) * smoothstep(-0.38, -0.36, p.y));
     s = max(s, panelLine(p.y + 0.336, 0.00058, aa));
     if (p.z < -0.018) {
@@ -569,6 +572,14 @@ void main() {
     rough = 0.86;
   }
 
+  // Specular antialiasing (Tokuyoshi & Kaplanyan 2019): widen the lobe where the normal turns
+  // within a pixel. Unfiltered, rims, bevels and fingertips break up into white specks.
+  vec3 dNdx = dFdx(N);
+  vec3 dNdy = dFdy(N);
+  float normalVar = min(0.3183 * (dot(dNdx, dNdx) + dot(dNdy, dNdy)), 0.18);
+  rough = pow(min(pow(rough, 4.0) + normalVar, 1.0), 0.25);
+  clearcoatRough = pow(min(pow(clearcoatRough, 4.0) + normalVar, 1.0), 0.25);
+
   // --- Studio Lighting Rig (dramatic sculptural key + restrained cool fill + crisp rim) ---
   vec3 keyDir = normalize(vec3(0.50, 0.76, 0.42));
   vec3 fillDir = normalize(vec3(-0.78, 0.24, 0.54));
@@ -703,7 +714,8 @@ void main() {
     float r = sqrt(fi / 12.0) * 10.0;
     float a = fi * 2.3999632;
     vec2 off = vec2(cos(a), sin(a)) * uTexel * r;
-    vec3 s = texture(uColor, vUv + off).rgb;
+    // Capped just above the brightest optic: one hot pixel used to print the 12-tap pattern.
+    vec3 s = min(texture(uColor, vUv + off).rgb, vec3(3.0));
     float bright = max(luma3(s) - 1.45, 0.0);
     float w = exp(-r * r * 0.028);
     bloom += s * bright * w;
