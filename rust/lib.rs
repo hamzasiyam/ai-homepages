@@ -210,4 +210,150 @@ mod tests {
             }
         }
     }
+
+    fn each_vert(eng: &Engine, mut f: impl FnMut(&[f32])) {
+        for v in eng.mesh.verts.chunks_exact(mesh::STRIDE_F32) {
+            f(v);
+        }
+    }
+
+    /// The hip end of each thigh must meet at a crown. A flat fan across the scalloped rim
+    /// leaves a knife-edge opening when the camera is above the pelvis.
+    #[test]
+    fn thigh_hip_closes_in_a_dome() {
+        let eng = unsafe { Box::from_raw(engine_create()) };
+        for (side, bone) in [(-1.0f32, anatomy::B_THIGH_L), (1.0, anatomy::B_THIGH_R)] {
+            let mut ymax = f32::MIN;
+            let mut ymin = f32::MAX;
+            let mut high: Vec<(f32, f32)> = Vec::new();
+            let mut medial_high = f32::MIN;
+            each_vert(&eng, |v| {
+                if (v[10] - bone as f32).abs() > 0.1 || (v[8] - mesh::MAT_PORCELAIN).abs() > 0.1 {
+                    return;
+                }
+                ymax = ymax.max(v[1]);
+                ymin = ymin.min(v[1]);
+                let r = (v[0] * v[0] + v[2] * v[2]).sqrt();
+                high.push((v[1], r));
+                // Medial wall (toward the other leg), clear of the crown axis.
+                if side * v[0] < -0.02 && r > 0.028 {
+                    medial_high = medial_high.max(v[1]);
+                }
+            });
+            let crown_r = high
+                .iter()
+                .filter(|(y, _)| *y > ymax - 0.004)
+                .map(|(_, r)| *r)
+                .fold(f32::MAX, f32::min);
+            assert!(ymin < -anatomy::THIGH_LEN + 0.05, "thigh {bone} lost its length: min y {ymin}");
+            assert!(ymax > 0.020, "thigh {bone} hip dome is flat: ymax {ymax}");
+            assert!(crown_r < 0.012, "thigh {bone} hip is an open rim: crown radius {crown_r}");
+            assert!(
+                medial_high < ymax - 0.012,
+                "thigh {bone} groin V filled: medial {medial_high} crown {ymax}"
+            );
+        }
+    }
+
+    /// The anodized shoulder ball must stay a joint, and its upper half must sit under
+    /// the clavicle plate and the deltoid. A 42 mm ball clears both and reads as a wedge.
+    #[test]
+    fn shoulder_ball_stays_under_the_plates() {
+        let eng = unsafe { Box::from_raw(engine_create()) };
+        let bones = &eng.rig.bones;
+        for (side, b_cl, b_up) in [
+            (-1.0f32, anatomy::B_CLAV_L, anatomy::B_UPPER_ARM_L),
+            (1.0, anatomy::B_CLAV_R, anatomy::B_UPPER_ARM_R),
+        ] {
+            let joint = bones[b_up as usize].transform_point(math::Vec3::ZERO);
+            let mut ball = Vec::new();
+            let mut shell = Vec::new();
+            each_vert(&eng, |v| {
+                let b = v[10] as u32;
+                if b != b_cl && b != b_up {
+                    return;
+                }
+                let p = bones[b as usize].transform_point(math::Vec3::new(v[0], v[1], v[2]));
+                if (v[8] - mesh::MAT_TITANIUM_DARK).abs() < 0.1 && b == b_cl {
+                    ball.push(p);
+                } else if (v[8] - mesh::MAT_PORCELAIN).abs() < 0.1 {
+                    shell.push(p);
+                }
+            });
+            assert!(ball.len() > 80, "shoulder ball {b_cl} missing");
+            let radius = ball.iter().map(|p| p.sub(joint).len()).fold(0.0f32, f32::max);
+            assert!(
+                (0.016..0.030).contains(&radius),
+                "shoulder ball {b_cl} radius {radius} (want a joint, not a wedge)"
+            );
+            // A vertex sticks out when no porcelain lies further from the joint along
+            // the same direction. Distance-to-shell is the wrong check: a covered ball
+            // sits in the cavity under the plate, millimetres from the surface.
+            let mut worst = f32::MIN;
+            let mut n = 0u32;
+            for p in &ball {
+                let d = p.sub(joint);
+                let reach = d.len();
+                if d.y <= 0.002 || side * d.x <= -0.010 || reach < 1e-5 {
+                    continue;
+                }
+                n += 1;
+                let dir = d.scale(1.0 / reach);
+                let mut shell_reach = 0.0f32;
+                for q in &shell {
+                    let along = q.sub(joint).dot(dir);
+                    if along <= 0.0 {
+                        continue;
+                    }
+                    let lateral = q.sub(joint).sub(dir.scale(along)).len();
+                    if lateral < 0.014 {
+                        shell_reach = shell_reach.max(along);
+                    }
+                }
+                worst = worst.max(reach - shell_reach);
+            }
+            assert!(n > 40, "shoulder {b_cl} upper sample too small: {n}");
+            assert!(
+                worst < 0.004,
+                "shoulder ball {b_cl} sticks past the plates by {worst} m ({n} verts)"
+            );
+        }
+    }
+
+    /// Each ear-bezel fastener is a hex head set behind a porcelain lip, with graphite
+    /// in the bore. A disc proud of the bezel reads as a solid dot.
+    #[test]
+    fn ear_hex_bolts_sit_in_a_counterbore() {
+        let eng = unsafe { Box::from_raw(engine_create()) };
+        for side in [-1.0f32, 1.0] {
+            for k in 0..8 {
+                let a = (k as f32 / 8.0) * std::f32::consts::TAU + 0.39;
+                let by = anatomy::EAR_LOCAL_Y + a.sin() * 0.0382;
+                let bz = anatomy::EAR_LOCAL_Z + a.cos() * 0.0382;
+                let mut lip = f32::MIN;
+                let mut head = f32::MIN;
+                let mut bore = false;
+                each_vert(&eng, |v| {
+                    if (v[10] - anatomy::B_HEAD as f32).abs() > 0.1 || side * v[0] < 0.045 {
+                        return;
+                    }
+                    let r = ((v[1] - by).powi(2) + (v[2] - bz).powi(2)).sqrt();
+                    if r > 0.0032 {
+                        return;
+                    }
+                    let out = side * v[0];
+                    if (v[8] - mesh::MAT_PORCELAIN).abs() < 0.1 {
+                        lip = lip.max(out);
+                    } else if (v[8] - mesh::MAT_TITANIUM_DARK).abs() < 0.1 && r < 0.0016 {
+                        head = head.max(out);
+                    } else if (v[8] - mesh::MAT_GRAPHITE_MATTE).abs() < 0.1 && r < 0.0020 {
+                        bore = true;
+                    }
+                });
+                assert!(lip.is_finite() && head.is_finite(), "bolt {side} {k} missing lip or head");
+                assert!(lip > head + 0.0006, "bolt {side} {k} is proud of its lip: lip {lip} head {head}");
+                assert!(bore, "bolt {side} {k} has no graphite bore");
+            }
+        }
+    }
 }

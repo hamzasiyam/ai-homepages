@@ -516,15 +516,17 @@ fn build_head(m: &mut Mesh) {
             B_HEAD,
             0.55,
         );
-        // 8 machined micro-hex bolts recessed evenly into outer ceramic bezel
+        // 8 micro-hex bolts. A porcelain lip stands proud of the bezel, a graphite bore
+        // sits inside it, and a 6-facet head is set behind the lip. A disc on the face
+        // read as a solid dot once the near cap was no longer culled.
         for k in 0..8 {
             let a = (k as f32 / 8.0) * TAU + 0.39;
-            let fp = Vec3::new(
-                side * (EAR_LOCAL_X + 0.0018),
-                EAR_LOCAL_Y + a.sin() * 0.0382,
-                EAR_LOCAL_Z + a.cos() * 0.0382,
-            );
-            m.add_disc_axis(fp, ax, 0.0014, 0.0022, 0.0003, 8, MAT_TITANIUM_DARK, 0.55, B_HEAD, 0.35);
+            let y = EAR_LOCAL_Y + a.sin() * 0.0382;
+            let z = EAR_LOCAL_Z + a.cos() * 0.0382;
+            let at = |x: f32| Vec3::new(side * x, y, z);
+            m.add_ring_axis(at(0.06315), ax, 0.00145, 0.00235, 0.0016, 18, MAT_PORCELAIN, 0.94, B_HEAD, 0.06);
+            m.add_ring_axis(at(0.06285), ax, 0.00105, 0.00140, 0.0012, 16, MAT_GRAPHITE_MATTE, 0.26, B_HEAD, 0.12);
+            m.add_disc_axis(at(0.06245), ax, 0.00090, 0.00050, 0.00010, 6, MAT_TITANIUM_DARK, 0.70, B_HEAD, 0.04);
         }
         // Subtle monochrome white temple optical pin indicators (image-1.png micro lights)
         for &(dy, dz, r_dot) in &[
@@ -1059,7 +1061,8 @@ fn build_thorax(m: &mut Mesh) {
     // and showed as jagged dark flaps beside the clavicle plate, and it ignored the shrug.)
     for side in [-1.0f32, 1.0] {
         let clav_b = if side < 0.0 { B_CLAV_L } else { B_CLAV_R };
-        // Contoured flattened porcelain acromion/clavicle armor plate hugging shoulder line
+        // Acromion plate. Kept short of a lateral fin: stretching it over the joint
+        // turned the tip into a blade. The deltoid crown covers the ball instead.
         m.add_lofted_shell(24, 16, clav_b, MAT_PORCELAIN, true, true, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
@@ -1072,9 +1075,10 @@ fn build_thorax(m: &mut Mesh) {
             let seam = if v < 0.08 || v > 0.92 { 0.45 } else { gauss(cz.abs(), 0.22, 0.08) * 0.28 };
             (Vec3::new(span, arch_y + sx * ry, z_off + cz * rz), 0.95 - 0.14 * seam, seam)
         });
+        // Joint ball, small enough to sit under the plate and the deltoid crown.
         m.add_ellipsoid(
             Vec3::new(side * SHOULDER_FROM_CLAV_X, SHOULDER_FROM_CLAV_Y, SHOULDER_FROM_CLAV_Z),
-            Vec3::new(0.042, 0.042, 0.042),
+            Vec3::new(0.022, 0.020, 0.020),
             28,
             20,
             MAT_TITANIUM_DARK,
@@ -1216,22 +1220,32 @@ fn build_arms(m: &mut Mesh) {
             (r, y, 0.88, 0.08)
         });
 
-        // Sculpted draping porcelain deltoid armor (tapers smoothly down over outer bicep!)
-        m.add_lofted_shell(36, 22, b_up, MAT_PORCELAIN, true, true, |th, v| {
+        // Deltoid crown wraps the shoulder ball, then drapes down the outer arm.
+        // The crown is a centered spherical cap that stops a few millimetres short of
+        // a point. Collapsing every meridian onto an offset pole made a spike.
+        m.add_lofted_shell(40, 28, b_up, MAT_PORCELAIN, true, true, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
-            // Outer-biased vertical drape: lower skirt reaches down further on outer side
             let outer_bias = (sx * side).max(0.0);
-            let y_top = 0.046;
-            let y_bot = -0.072 - 0.056 * outer_bias;
-            let y = y_top + v * (y_bot - y_top);
-            let env = (v * PI).sin().max(0.0).powf(0.62);
-            let rx = 0.050 * env + 0.008;
-            let rz = 0.050 * env + 0.006;
-            let x = sx * rx + side * 0.012;
-            let z = cz * rz;
-            let seam = (gauss(v, 0.56, 0.028) * 0.52).max(gauss(cz.abs(), 0.0, 0.045) * 0.35);
-            (Vec3::new(x, y, z), clamp(0.96 - 0.16 * seam, 0.45, 1.0), seam)
+            const CAP: f32 = 0.30;
+            let (vb, k, y) = if v < CAP {
+                let ang = (1.0 - v / CAP) * 1.45;
+                (0.0, ang.cos(), 0.008 + 0.034 * ang.sin())
+            } else {
+                let vb = (v - CAP) / (1.0 - CAP);
+                let y_bot = -0.072 - 0.056 * outer_bias;
+                (vb, 1.0, 0.008 + vb * (y_bot - 0.008))
+            };
+            let section = (1.0 - vb).powf(0.72);
+            let rx = (0.008 + 0.050 * section) * k;
+            let rz = (0.007 + 0.046 * section) * k;
+            let x = sx * rx + side * 0.006 * k * section;
+            let seam = if v < CAP {
+                0.0
+            } else {
+                (gauss(vb, 0.55, 0.03) * 0.48).max(gauss(cz.abs(), 0.0, 0.045) * 0.30)
+            };
+            (Vec3::new(x, y, cz * rz), clamp(0.96 - 0.16 * seam, 0.48, 1.0), seam)
         });
 
         // Outer circular machined shoulder bearing hub flush on deltoid
@@ -1434,35 +1448,50 @@ fn build_legs(m: &mut Mesh) {
             (0.051 - 0.016 * t, -0.060 - t * (THIGH_LEN - 0.060), 0.58, 0.22)
         });
 
-        // Contoured athletic porcelain thigh shell with rounded femoral dome meeting hip gimbal cleanly
-        m.add_lofted_shell(56, 36, b_th, MAT_PORCELAIN, true, true, |th, v| {
+        // Porcelain thigh. The hip end is a quarter-ellipse to one crown a few millimetres
+        // outside the joint, so the top is closed when seen from above the pelvis. The old
+        // flat cap across the scalloped rim was a knife-edge opening. The crown sits outside
+        // the joint; the medial wall stays lower, and the gap between the two domes is the groin V.
+        m.add_lofted_shell(56, 40, b_th, MAT_PORCELAIN, false, true, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
             let outer = (sx * side).max(0.0);
             let inner = (-sx * side).max(0.0);
-            // Top edge: low at the crotch, high over the front and outer hip so the gimbal hides
-            // behind it and only a dark groin V shows, like image-2.
-            let y_top = 0.016 + 0.018 * outer.sqrt() * (1.0 - smoothstep(0.70, 1.0, cz.abs())) - 0.024 * inner.sqrt();
+            let y_rim = 0.010
+                + 0.014 * outer.sqrt() * (1.0 - smoothstep(0.72, 1.0, cz.abs()))
+                - 0.020 * inner.sqrt();
             let y_bot = -THIGH_LEN + 0.022;
-            let y = y_top + v * (y_bot - y_top);
-
-            // Smooth anatomical rounding into hip dome (eliminates flat horizontal cylinder top!)
-            let hip_dome = smoothstep(0.0, 0.18, v).powf(0.58);
-            let knee_tuck = 1.0 - 0.12 * smoothstep(0.86, 1.0, v);
-            let taper = 1.0 - 0.36 * v;
-            let quad_swell = 0.016 * gauss(v, 0.38, 0.28) * smoothstep(-0.1, 0.90, cz);
-            let ham_swell = 0.011 * gauss(v, 0.42, 0.28) * smoothstep(0.0, -0.90, cz);
-            let rx = (0.072 * taper + 0.012 * (v * PI).sin()) * (0.60 + 0.40 * hip_dome) * knee_tuck;
-            let rz = (0.076 * taper + quad_swell + ham_swell) * (0.62 + 0.38 * hip_dome) * knee_tuck;
-            let z_off = 0.008 * smoothstep(0.0, 0.55, v) - 0.004;
-            let x_off = side * 0.006 * (1.0 - v);
-
-            let seam = 0.0f32;
-            (
-                Vec3::new(sx * rx + x_off, y, cz * rz + z_off),
-                clamp(0.95 - 0.08 * (1.0 - hip_dome), 0.40, 1.0),
-                seam,
-            )
+            const DOME: f32 = 0.18;
+            let (vb, ang) = if v < DOME {
+                (0.0, (1.0 - v / DOME) * FRAC_PI_2)
+            } else {
+                ((v - DOME) / (1.0 - DOME), 0.0)
+            };
+            let y_body = y_rim + vb * (y_bot - y_rim);
+            let knee_tuck = 1.0 - 0.12 * smoothstep(0.86, 1.0, vb);
+            let taper = 1.0 - 0.36 * vb;
+            let quad_swell = 0.016 * gauss(vb, 0.38, 0.28) * smoothstep(-0.1, 0.90, cz);
+            let ham_swell = 0.011 * gauss(vb, 0.42, 0.28) * smoothstep(0.0, -0.90, cz);
+            let rx = (0.068 * taper + 0.010 * (vb * PI).sin()) * knee_tuck;
+            let rz = (0.072 * taper + quad_swell + ham_swell) * knee_tuck;
+            let z_off = 0.006 * smoothstep(0.0, 0.55, vb) - 0.003;
+            let x_off = side * 0.004 * (1.0 - vb);
+            let equator = Vec3::new(sx * rx + x_off, y_rim, cz * rz + z_off);
+            let p = if v < DOME {
+                let pole = Vec3::new(side * 0.006, 0.034, 0.004);
+                let delta = pole.sub(equator);
+                let horiz = Vec3::new(delta.x, 0.0, delta.z);
+                // Outer meridians rise on a quarter ellipse. Medial ones tuck inward
+                // first and rise late, so the groin wall stays below the crown.
+                // inner^2 is C1 across the front and back, so the blend does not crease.
+                let tuck = 1.0 - ang.cos();
+                let w = inner * inner;
+                let rise_t = ang.sin() * (1.0 - w) + tuck * tuck * w;
+                equator.add(horiz.scale(tuck)).add(Vec3::new(0.0, delta.y * rise_t, 0.0))
+            } else {
+                Vec3::new(sx * rx + x_off, y_body, cz * rz + z_off)
+            };
+            (p, clamp(0.96 - 0.22 * inner * (1.0 - vb), 0.62, 1.0), 0.0)
         });
         m.add_capsule(
             Vec3::new(side * 0.076, -0.14, 0.016),

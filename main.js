@@ -80,6 +80,7 @@ const shotMode = params.get("shot");
 const initialHover = params.has("hover") ? parseInt(params.get("hover"), 10) : -1;
 const initialPreset = params.get("cam") || "full";
 const initialYaw = params.has("yaw") ? parseFloat(params.get("yaw")) : null;
+const initialPitch = params.has("pitch") ? parseFloat(params.get("pitch")) : null;
 const initialDist = params.has("dist") ? parseFloat(params.get("dist")) : null;
 const initialTargetY = params.has("ty") ? parseFloat(params.get("ty")) : null;
 
@@ -117,7 +118,7 @@ async function boot() {
   const p0 = CAM_PRESETS[initialPreset] || CAM_PRESETS.full;
   let cam = {
     yaw: initialYaw ?? p0.yaw,
-    pitch: p0.pitch,
+    pitch: initialPitch ?? p0.pitch,
     dist: initialDist ?? p0.dist,
     targetY: initialTargetY ?? p0.targetY,
     fov: p0.fov,
