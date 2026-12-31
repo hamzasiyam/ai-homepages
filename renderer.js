@@ -3,7 +3,7 @@
 //   1. 1024x1024 directional shadow depth pass, read back with soft 16-tap filters
 //   2. Scene, 4x multisampled: backdrop, an etched floor that dissolves into it, the mirrored
 //      figure, then the figure (Cook-Torrance GGX with a clearcoat; white shells reflect a studio
-//      softbox, black parts a hall of arched windows; panel lines and print are drawn per pixel)
+//      softbox, black parts a hall of arched windows; panel lines are drawn per pixel)
 //   3. Monochrome ACES Filmic post pass (soft bloom on the brightest lights + anti-banding grain)
 
 const MAT4_TMP = new Float32Array(16);
@@ -83,15 +83,6 @@ export function mat4Mul(out, a, b) {
     }
   }
   return out;
-}
-
-export function projectPoint(vp, p, w, h) {
-  const x = vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12];
-  const y = vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13];
-  const z = vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14];
-  const cw = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15];
-  if (cw <= 1e-4) return null;
-  return [(x / cw * 0.5 + 0.5) * w, (0.5 - y / cw * 0.5) * h, z / cw];
 }
 
 const SHADOW_VS = `#version 300 es
@@ -365,44 +356,13 @@ float segLine(vec2 q, vec2 a, vec2 b) {
   return length(q - a - d * clamp(dot(q - a, d) / dot(d, d), 0.0, 1.0));
 }
 
-// Upper hook of an S around the origin: a circle open to the lower right.
-float hookLine(vec2 q) {
-  float a = atan(q.y, q.x);
-  return a > 0.45 || a < -1.5708
-    ? abs(length(q) - 0.25)
-    : min(length(q - vec2(0.225, 0.109)), length(q + vec2(0.0, 0.25)));
-}
-
-// The figure's own mark, "S.01", as strokes. p is in cap heights from its lower left corner.
-float markLine(vec2 p) {
-  float d = length(p - vec2(0.86, 0.03));
-  d = min(d, min(hookLine(p - vec2(0.28, 0.75)), hookLine(vec2(0.28, 0.25) - p)));
-  d = min(d, abs(length(vec2(p.x - 1.42, max(abs(p.y - 0.5) - 0.25, 0.0))) - 0.25));
-  d = min(d, segLine(p, vec2(2.12, 0.0), vec2(2.12, 1.0)));
-  return min(d, segLine(p, vec2(2.12, 1.0), vec2(1.93, 0.82)));
-}
-
-// Panel lines (x: cut into the shell) and print, lenses, and screws (y: flush and black), drawn per
-// pixel in bone-local coordinates. aa = size of a pixel there.
-vec2 evalPanels(vec3 p, float boneF, float aa) {
+// Panel lines cut into the shells, drawn per pixel in bone-local coordinates. aa = size of a pixel there.
+float evalPanels(vec3 p, float boneF, float aa) {
   int b = int(boneF + 0.5);
   float ax = abs(p.x);
   float cut = 1.0;  // distance to the nearest line
-  float ink = 1.0;  // distance to the nearest printed or inset shape
-  float print = 1.0;
-  if (b == 7) {
-    // Helmet side: mark, and two pin holes near the jaw.
-    print = 0.0105 * markLine(vec2(sign(p.x) * (0.030 - p.z) + 0.0113, p.y - 0.106) / 0.0105);
-    ink = min(length(p.yz - vec2(0.052, 0.050)), length(p.yz - vec2(0.040, 0.047))) - 0.0010;
-    if (ax < 0.05) { print = 1.0; ink = 1.0; }
-  } else if (b == 4 && p.z > 0.0) {
-    // Chest: lens, sensor dots, mark; a line from each arm opening forward and down to the hem.
-    ink = segLine(p.xy, vec2(0.0, 0.1125), vec2(0.0, 0.1225)) - 0.0038;
-    ink = min(ink, length(vec2(ax - 0.022, abs(p.y - 0.1175) - 0.006)) - 0.0012);
-    ink = min(ink, segLine(vec2(ax, p.y), vec2(0.035, 0.1140), vec2(0.035, 0.1210)) - 0.0011);
-    ink = min(ink, length(vec2(ax, p.y) - vec2(0.085, 0.150)) - 0.0014);
-    ink = min(ink, length(vec2(ax, p.y) - vec2(0.090, -0.092)) - 0.0014);
-    print = 0.0100 * markLine((p.xy - vec2(-0.0106, 0.074)) / 0.0100);
+  if (b == 4 && p.z > 0.0) {
+    // Chest: a line from each arm opening forward and down to the hem, and a small hatch.
     vec2 q = 0.052 - vec2(ax - 0.098, 0.036 - p.y);
     cut = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.052;
     cut = min(abs(cut), abs(boxLine(p.xy - vec2(0.056, -0.078), vec2(0.0130, 0.0210), 0.005)));
@@ -410,33 +370,24 @@ vec2 evalPanels(vec3 p, float boneF, float aa) {
     // Back: service hatch over a spine line.
     cut = abs(boxLine(p.xy - vec2(0.0, 0.082), vec2(0.064, 0.078), 0.024));
     cut = min(cut, segLine(p.xy, vec2(0.0, 0.004), vec2(0.0, -0.2)));
-    ink = length(vec2(ax - 0.052, abs(p.y - 0.082) - 0.066)) - 0.0014;
   } else if (b == 12 || b == 15) {
-    // Upper arm: a short split above the ring seam, screws above the elbow.
+    // Upper arm: a short split above the ring seam.
     if (p.z > 0.0) cut = segLine(vec2(ax, p.y), vec2(0.030, -0.1255), vec2(0.030, -0.106));
     if (b == 12 ? p.x > 0.0 : p.x < 0.0) cut = 1.0; // outer side only
-    ink = length(vec2(abs(p.z) - 0.026, p.y + 0.214)) - 0.0013;
   } else if (b == 13 || b == 16) {
-    // Forearm: shell split along the underside, screws at the wrist.
+    // Forearm: shell split along the underside.
     if (p.z < 0.0) cut = segLine(p.xy, vec2(0.0, -0.122), vec2(0.0, -0.3));
-    ink = length(vec2(ax - 0.016, p.y + 0.206)) - 0.0012;
   } else if (b == 18 || b == 23) {
     // Thigh: side seam below the hip ring.
     cut = segLine(p.zy, vec2(0.004, -0.136), vec2(0.004, -0.5));
-    ink = length(vec2(abs(p.z - 0.004) - 0.010, p.y + 0.150)) - 0.0013;
   } else if (b == 20 || b == 25) {
     // Calf: side seam into an ankle ring.
     cut = min(segLine(p.zy, vec2(-0.004, -0.060), vec2(-0.004, -0.344)), abs(p.y + 0.344));
-    ink = length(vec2(abs(p.z + 0.004) - 0.010, p.y + 0.356)) - 0.0012;
   } else if (b == 1) {
     // Hip block: end pods.
     cut = min(abs(ax - 0.112), 1.0);
   }
-  float line = panelLine(cut, 0.0006, aa);
-  // Print narrower than a pixel fades by its coverage instead of turning into a smear.
-  float mark = panelLine(print, 0.00042, aa) * clamp(0.0011 / aa, 0.0, 1.0);
-  float inset = (1.0 - smoothstep(-0.7 * aa, 0.7 * aa, ink)) * clamp(0.0026 / aa, 0.0, 1.0);
-  return vec2(line, max(mark * 0.85, inset));
+  return panelLine(cut, 0.0006, aa);
 }
 
 // Two soft lights that ride the eye bones 24 mm in front of their pivots, seen through the visor.
@@ -521,9 +472,9 @@ void main() {
   vec3 dpdx = dFdx(vWorldPos);
   vec3 dpdy = dFdy(vWorldPos);
   float seamPxAA = max(length(fwidth(vLocalPos)), 0.00018);
-  vec2 panels = evalPanels(vLocalPos, vBone, seamPxAA);
+  float panel = evalPanels(vLocalPos, vBone, seamPxAA);
   float seamAA = max(fwidth(vSeam), 0.02);
-  float seamMask = clamp(max(smoothstep(0.32 - seamAA * 0.5, 0.78 + seamAA * 0.5, vSeam), panels.x), 0.0, 1.0);
+  float seamMask = clamp(max(smoothstep(0.32 - seamAA * 0.5, 0.78 + seamAA * 0.5, vSeam), panel), 0.0, 1.0);
   float dsdx = dFdx(seamMask);
   float dsdy = dFdy(seamMask);
 
@@ -541,7 +492,6 @@ void main() {
       R = reflect(-V, N);
     }
     albedo = mix(vec3(0.81, 0.82, 0.835), vec3(0.060, 0.065, 0.075), seamMask * 0.90);
-    albedo = mix(albedo, vec3(0.020), panels.y);
     rough = clamp(0.36 + micro + seamMask * 0.50, 0.09, 0.90);
     clearcoat = 0.60 * (1.0 - seamMask);
     clearcoatRough = 0.15;
@@ -577,7 +527,7 @@ void main() {
     albedo = vec3(0.009, 0.0095, 0.011);
     rough = 0.45;
     F0d = 0.008;
-    clearcoat = 0.75 * (1.0 - panels.x);
+    clearcoat = 0.75 * (1.0 - panel);
     clearcoatRough = 0.11;
   } else if (mat == 7) {
     // Matte black cores, soles, and palms
@@ -1011,7 +961,5 @@ export class HumanoidRenderer {
     gl.uniform1f(this.uPost.time, hud[8]);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-    return this.vp;
   }
 }

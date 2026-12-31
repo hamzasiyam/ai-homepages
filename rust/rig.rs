@@ -51,7 +51,7 @@ pub struct Rig {
     pub pointer_y: f32,   // normalized -1..1
     pub pointer_active: bool,
 
-    // Exported HUD telemetry for subtle hairline optical sightline
+    // Gaze state, exported with the time as the HUD block
     pub head_eye_world: Vec3,
     pub target_world: Vec3,
     pub gaze_lock: f32,
@@ -446,7 +446,7 @@ impl Rig {
             .mul(Mat4::euler_yxz(head_yaw, head_pitch, head_roll));
         b[B_HEAD as usize] = head_m;
 
-        // World point on the visor midway between the eyes: the sightline starts here
+        // World point on the visor midway between the eyes: the gaze starts here
         self.head_eye_world = head_m.transform_point(Vec3::new(0.0, EYE_LOCAL_Y, VISOR_Z));
 
         // Eye lights: the rotation carries the gaze, the scale carries waking and blinking

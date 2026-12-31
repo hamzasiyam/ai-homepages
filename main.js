@@ -1,4 +1,4 @@
-import { BONE_COUNT, HumanoidRenderer, projectPoint } from "./renderer.js";
+import { BONE_COUNT, HumanoidRenderer } from "./renderer.js";
 
 const SPECS = [
   {
@@ -59,7 +59,7 @@ const SPECS = [
   {
     index: "06",
     title: "Synthesis",
-    body: "Restrained to pure black, white, and cool architectural grey inside an alabaster cyclorama chamber. Hairline optical sightlines project directly from the humanoid's live eye midpoint to hovered targets.",
+    body: "Restrained to pure black, white, and cool architectural grey inside an alabaster cyclorama chamber.",
     metrics: [
       ["Palette", "Monochrome Lab"],
       ["Navigation", "3 Left / 3 Right"],
@@ -84,16 +84,13 @@ const initialPitch = params.has("pitch") ? parseFloat(params.get("pitch")) : nul
 const initialDist = params.has("dist") ? parseFloat(params.get("dist")) : null;
 const initialTargetY = params.has("ty") ? parseFloat(params.get("ty")) : null;
 
+function showError(text) {
+  document.getElementById("page-error").textContent = text;
+}
+
 async function boot() {
   const canvas = document.getElementById("scene");
-  const statusEl = document.getElementById("status-readout");
-  const perfEl = document.getElementById("perf-readout");
-  const sightSvg = document.getElementById("sightline");
-  const sightRay = document.getElementById("sight-ray");
-  const sightOrigin = document.getElementById("sight-origin");
-  const sightRing = document.getElementById("sight-ring");
   const menuButtons = Array.from(document.querySelectorAll(".menu-item"));
-  const camButtons = Array.from(document.querySelectorAll("[data-cam]"));
   const drawer = document.getElementById("spec-drawer");
 
   const wasmRes = await fetch("./pkg/humanoid.wasm");
@@ -112,7 +109,6 @@ async function boot() {
   const hud = () => new Float32Array(memBuf(), ex.engine_hud_ptr(eng), 10);
 
   const renderer = new HumanoidRenderer(canvas, verts, indices);
-  perfEl.textContent = `${(verts.length / 12 / 1000).toFixed(1)}K vertices, ${(indices.length / 3 / 1000).toFixed(1)}K triangles`;
 
   // Camera state with smooth damped orbiting
   const p0 = CAM_PRESETS[initialPreset] || CAM_PRESETS.full;
@@ -129,28 +125,16 @@ async function boot() {
     const p = CAM_PRESETS[name];
     if (!p) return;
     camGoal = { ...p };
-    camButtons.forEach((b) => b.classList.toggle("is-active", b.dataset.cam === name));
   }
-  camButtons.forEach((b) => {
-    b.classList.toggle("is-active", b.dataset.cam === initialPreset);
-    b.addEventListener("click", () => setPreset(b.dataset.cam));
-  });
 
   // Hover & click wiring for 3 left + 3 right menu items
   let hoveredIdx = -1;
-  let hoveredEl = null;
 
   function applyHover(idx) {
     hoveredIdx = idx;
-    hoveredEl = idx >= 0 ? menuButtons[idx] : null;
     ex.engine_set_hover(eng, idx);
     document.body.classList.toggle("has-hover", idx >= 0);
     menuButtons.forEach((b, i) => b.classList.toggle("is-hovered", i === idx));
-    if (idx >= 0) {
-      statusEl.textContent = `Tracking ${SPECS[idx].title}`;
-    } else {
-      statusEl.textContent = "Drag to orbit, scroll to inspect";
-    }
   }
 
   function openSpec(idx) {
@@ -231,7 +215,7 @@ async function boot() {
 
   canvas.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
-    statusEl.textContent = "WebGL context lost. Reload page to resume.";
+    showError("WebGL context lost. Reload page to resume.");
   });
 
   function resize() {
@@ -278,30 +262,7 @@ async function boot() {
     ];
     const target = [0, cam.targetY, 0];
 
-    const hData = hud();
-    const vp = renderer.render(bones(), hData, eye, target, cam.fov);
-
-    // Update whisper-thin optical sightline from live eye world coords -> hovered menu button
-    if (hoveredEl && hData[6] > 0.02) {
-      const origin2D = projectPoint(vp, [hData[0], hData[1], hData[2]], window.innerWidth, window.innerHeight);
-      if (origin2D) {
-        const rect = hoveredEl.getBoundingClientRect();
-        const tx = hoveredIdx < 3 ? rect.right + 14 : rect.left - 14;
-        const ty = rect.top + rect.height * 0.5;
-        sightRay.setAttribute("x1", origin2D[0].toFixed(1));
-        sightRay.setAttribute("y1", origin2D[1].toFixed(1));
-        sightRay.setAttribute("x2", tx.toFixed(1));
-        sightRay.setAttribute("y2", ty.toFixed(1));
-        sightOrigin.setAttribute("cx", origin2D[0].toFixed(1));
-        sightOrigin.setAttribute("cy", origin2D[1].toFixed(1));
-        sightRing.setAttribute("cx", tx.toFixed(1));
-        sightRing.setAttribute("cy", ty.toFixed(1));
-        sightRing.setAttribute("r", (11 - hData[6] * 4).toFixed(1));
-        sightSvg.classList.add("is-active");
-      }
-    } else {
-      sightSvg.classList.remove("is-active");
-    }
+    renderer.render(bones(), hud(), eye, target, cam.fov);
 
     if (shotMode) {
       if (params.get("upload")) {
@@ -322,6 +283,5 @@ async function boot() {
 
 boot().catch((err) => {
   console.error(err);
-  const s = document.getElementById("status-readout");
-  if (s) s.textContent = `ERROR · ${err.message}`;
+  showError(`ERROR · ${err.message}`);
 });

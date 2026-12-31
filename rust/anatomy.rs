@@ -69,7 +69,7 @@ const HEAD_C: Vec3 = Vec3::new(0.0, 0.098, 0.014);
 pub const EYE_LOCAL_X: f32 = 0.034;
 pub const EYE_LOCAL_Y: f32 = 0.112;
 pub const EYE_LOCAL_Z: f32 = 0.078;
-/// Front of the visor at eye height, where the sightline leaves the head.
+/// Front of the visor at eye height, where the gaze leaves the head.
 pub const VISOR_Z: f32 = 0.129;
 
 pub const CLAV_X: f32 = 0.044;

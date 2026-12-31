@@ -9,39 +9,16 @@
 <body>
   <canvas id="scene" aria-label="Interactive porcelain humanoid sculpture"></canvas>
 
-  <!-- Subtle optical sightline SVG projected live from Rust eye coordinates to hovered menu item -->
-  <svg id="sightline" class="sightline" aria-hidden="true">
-    <line id="sight-ray" x1="0" y1="0" x2="0" y2="0" />
-    <circle id="sight-origin" cx="0" cy="0" r="3" />
-    <circle id="sight-ring" cx="0" cy="0" r="10" />
-  </svg>
-
-  <!-- Ultra-restrained lab-in-heaven monochrome chrome: ZERO slop, pure architectural typography -->
-  <header class="lab-header">
-    <div class="lab-id">
-      <span class="id-mark">SERAPH 01</span>
-      <span class="id-sub">Kinematic Study</span>
-    </div>
-    <nav class="cam-presets" aria-label="Camera views">
-      <button type="button" data-cam="full" class="is-active">FULL</button>
-      <button type="button" data-cam="bust">BUST</button>
-      <button type="button" data-cam="profile">PROFILE</button>
-    </nav>
-  </header>
-
   <!-- 3 Menu Items — LEFT -->
   <nav class="menu-rail menu-left" aria-label="Primary systems left">
     <button type="button" class="menu-item" data-idx="0" data-key="architecture">
       <span class="item-label">Architecture</span>
-      <span class="item-meta">66-bone ceramic rig</span>
     </button>
     <button type="button" class="menu-item" data-idx="1" data-key="perception">
       <span class="item-label">Perception</span>
-      <span class="item-meta">Saccadic gaze &amp; visor</span>
     </button>
     <button type="button" class="menu-item" data-idx="2" data-key="kinematics">
       <span class="item-label">Kinematics</span>
-      <span class="item-meta">Spring chain &amp; IK</span>
     </button>
   </nav>
 
@@ -49,23 +26,17 @@
   <nav class="menu-rail menu-right" aria-label="Primary systems right">
     <button type="button" class="menu-item" data-idx="3" data-key="telemetry">
       <span class="item-label">Telemetry</span>
-      <span class="item-meta">Zero-copy Rust WebAssembly</span>
     </button>
     <button type="button" class="menu-item" data-idx="4" data-key="material">
       <span class="item-label">Material</span>
-      <span class="item-meta">Clearcoat ceramic &amp; glass</span>
     </button>
     <button type="button" class="menu-item" data-idx="5" data-key="synthesis">
       <span class="item-label">Synthesis</span>
-      <span class="item-meta">Monochrome optical chamber</span>
     </button>
   </nav>
 
-  <!-- Subtle bottom status line driven by live Rust telemetry -->
-  <footer class="lab-footer">
-    <span id="status-readout">Drag to orbit, scroll to inspect</span>
-    <span id="perf-readout"></span>
-  </footer>
+  <!-- Empty unless the scene cannot run -->
+  <p id="page-error" class="page-error" role="alert"></p>
 
   <!-- Minimal hairline specification drawer on click -->
   <aside id="spec-drawer" class="spec-drawer" aria-hidden="true">
