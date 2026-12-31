@@ -19,7 +19,8 @@ pub const MAT_TITANIUM_DARK: f32 = 1.0;  // Dark anodized titanium joint frames 
 pub const MAT_CHROME_SATIN: f32 = 2.0;   // Brushed satin silver/steel inner limbs & pistons
 pub const MAT_CARBON_RIB: f32 = 3.0;     // Ribbed matte graphite/carbon neck & joint sleeves
 pub const MAT_GLASS_EYE: f32 = 4.0;      // Deep optical iris / corneal lens glass
-pub const MAT_IRIS_GLOW: f32 = 5.0;      // Luminous white/ice-silver optical aperture ring
+#[allow(dead_code)]
+pub const MAT_IRIS_GLOW: f32 = 5.0;      // Reserved optical aperture ring slot (iris rendered procedurally in MAT_GLASS_EYE)
 pub const MAT_MICRO_LIGHT: f32 = 6.0;    // Subtle hairline white telemetry slit
 pub const MAT_GRAPHITE_MATTE: f32 = 7.0; // Deep matte black acoustic/fastener recesses
 pub const MAT_FLOOR_CYC: f32 = 8.0;      // Lab-in-heaven matte cyclorama floor

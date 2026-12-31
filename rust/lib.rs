@@ -122,27 +122,39 @@ mod tests {
 
     #[test]
     fn mesh_and_kinematics_are_finite_and_grounded() {
+        // Verify normals remain normalized and grounded feet stay pinned while tracking all targets
         let mut eng = unsafe { Box::from_raw(engine_create()) };
-        assert!(eng.mesh.vertex_count() > 10_000, "mesh too sparse");
-        assert!(eng.mesh.indices.len() > 30_000, "indices too sparse");
+        assert!(eng.mesh.vertex_count() > 20_000, "mesh too sparse");
+        assert!(eng.mesh.indices.len() > 60_000, "indices too sparse");
         for v in &eng.mesh.verts {
             assert!(v.is_finite(), "non-finite vertex attribute");
         }
-        // Step across hover targets on both sides
+        let mut yaw_left = 0.0f32;
+        let mut yaw_right = 0.0f32;
         for target in [-1, 0, 2, 3, 5, -1] {
             eng.rig.set_hover(target);
-            for _ in 0..40 {
+            let ear_before = eng.rig.bones[anatomy::B_EAR_OUT_L as usize].m[5];
+            for _ in 0..45 {
                 eng.rig.step(1.0 / 60.0);
             }
             eng.sync_exports();
             for x in &eng.bone_flat {
                 assert!(x.is_finite(), "non-finite bone matrix on target {target}");
             }
-            // Foot origins stay pinned exactly to ankle height (y = 0.072) on the floor
             let foot_l_y = eng.rig.bones[anatomy::B_FOOT_L as usize].m[13];
             let foot_r_y = eng.rig.bones[anatomy::B_FOOT_R as usize].m[13];
             assert!((foot_l_y - anatomy::ANKLE_Y).abs() < 0.008, "left foot drifted: {foot_l_y}");
             assert!((foot_r_y - anatomy::ANKLE_Y).abs() < 0.008, "right foot drifted: {foot_r_y}");
+            if target == 0 {
+                // Head forward (+Z axis in column 2) turns toward negative X for left menu item 0
+                yaw_left = eng.rig.bones[anatomy::B_HEAD as usize].m[8];
+                assert!(eng.rig.bones[anatomy::B_EAR_OUT_L as usize].m[5] != ear_before, "ear hub did not spin");
+            }
+            if target == 3 {
+                yaw_right = eng.rig.bones[anatomy::B_HEAD as usize].m[8];
+            }
         }
+        assert!(yaw_left < -0.25, "head failed to turn left: {yaw_left}");
+        assert!(yaw_right > 0.25, "head failed to turn right: {yaw_right}");
     }
 }

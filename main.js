@@ -70,9 +70,9 @@ const SPECS = [
 ];
 
 const CAM_PRESETS = {
-  full: { yaw: 0.0, pitch: 0.05, dist: 3.12, targetY: 0.89, fov: 36 },
-  bust: { yaw: 0.14, pitch: 0.05, dist: 1.18, targetY: 1.43, fov: 33 },
-  profile: { yaw: -1.46, pitch: 0.02, dist: 0.50, targetY: 1.595, fov: 30 },
+  full: { yaw: 0.0, pitch: 0.04, dist: 3.16, targetY: 0.87, fov: 35 },
+  bust: { yaw: 0.14, pitch: 0.04, dist: 0.90, targetY: 1.54, fov: 30 },
+  profile: { yaw: -1.52, pitch: 0.01, dist: 0.44, targetY: 1.612, fov: 30 },
 };
 
 const params = new URLSearchParams(window.location.search);
@@ -108,7 +108,7 @@ async function boot() {
   const hud = () => new Float32Array(memBuf(), ex.engine_hud_ptr(eng), 12);
 
   const renderer = new HumanoidRenderer(canvas, verts, indices);
-  perfEl.textContent = `${(verts.length / 12 / 1000).toFixed(1)}K VERTS · ${(indices.length / 3 / 1000).toFixed(1)}K TRIS · WASM`;
+  perfEl.textContent = `${(verts.length / 12 / 1000).toFixed(1)}K vertices, ${(indices.length / 3 / 1000).toFixed(1)}K triangles`;
 
   // Camera state with smooth damped orbiting
   const p0 = CAM_PRESETS[initialPreset] || CAM_PRESETS.full;
@@ -143,9 +143,9 @@ async function boot() {
     document.body.classList.toggle("has-hover", idx >= 0);
     menuButtons.forEach((b, i) => b.classList.toggle("is-hovered", i === idx));
     if (idx >= 0) {
-      statusEl.textContent = `LOCKING · ${SPECS[idx].index} ${SPECS[idx].title.toUpperCase()}`;
+      statusEl.textContent = `Tracking ${SPECS[idx].title}`;
     } else {
-      statusEl.textContent = "IDLE · DRAG TO ORBIT · SCROLL TO INSPECT";
+      statusEl.textContent = "Drag to orbit, scroll to inspect";
     }
   }
 
@@ -225,12 +225,22 @@ async function boot() {
     else if (e.key === "3") setPreset("profile");
   });
 
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    statusEl.textContent = "WebGL context lost. Reload page to resume.";
+  });
+
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     renderer.ensureSize(Math.floor(window.innerWidth * dpr), Math.floor(window.innerHeight * dpr));
   }
   window.addEventListener("resize", resize);
   resize();
+
+  let prev = performance.now();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) prev = performance.now();
+  });
 
   // Deterministic pre-warm when capturing verification screenshots via ?hover=...
   if (initialHover >= 0 && initialHover < 6) {
@@ -240,7 +250,6 @@ async function boot() {
     for (let i = 0; i < 12; i++) ex.engine_step(eng, 1 / 60);
   }
 
-  let prev = performance.now();
   function frame(now) {
     const dt = Math.min((now - prev) * 0.001, 0.05);
     prev = now;

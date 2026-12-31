@@ -125,20 +125,20 @@ void main() {
   float aspect = uResolution.x / max(uResolution.y, 1.0);
   vec2 pa = vec2(p.x * aspect, p.y);
 
-  // Serene "lab in heaven" alabaster cyclorama backdrop:
-  // soft cool overhead dome -> pure bright studio horizon -> gentle grey studio base.
-  float h = smoothstep(-0.95, 0.25, p.y);
-  float topFade = smoothstep(0.20, 1.15, p.y);
-  vec3 bg = mix(vec3(0.84, 0.85, 0.87), vec3(0.965, 0.97, 0.976), h);
-  bg = mix(bg, vec3(0.89, 0.90, 0.92), topFade * 0.55);
+  // Serene "lab in heaven" alabaster cyclorama backdrop with crisp tonal depth:
+  // sculpted cool-grey floor edge -> luminous studio horizon -> clean overhead oculus glow.
+  float h = smoothstep(-0.92, 0.22, p.y);
+  float topFade = smoothstep(0.18, 1.12, p.y);
+  vec3 bg = mix(vec3(0.79, 0.80, 0.825), vec3(0.955, 0.96, 0.968), h);
+  bg = mix(bg, vec3(0.84, 0.855, 0.875), topFade * 0.62);
 
-  // Subtle diffused overhead architectural skylight halo
-  float halo = exp(-dot(pa - vec2(0.0, 0.42), pa - vec2(0.0, 0.42)) * 1.15);
-  bg += vec3(0.095) * halo;
+  // Overhead skylight halo directly framing the sculpture silhouette
+  float halo = exp(-dot(pa - vec2(0.0, 0.36), pa - vec2(0.0, 0.36)) * 1.25);
+  bg += vec3(0.105) * halo;
 
-  // Whisper-thin vertical architectural light pillar framing the humanoid
-  float pillar = exp(-pa.x * pa.x * 2.8) * smoothstep(-0.7, 0.35, p.y);
-  bg += vec3(0.032) * pillar;
+  // Soft vertical luminous architectural chamber bay behind figure
+  float pillar = exp(-pa.x * pa.x * 2.2) * smoothstep(-0.75, 0.30, p.y);
+  bg += vec3(0.042) * pillar;
 
   outColor = vec4(bg, 1.0);
 }`;
@@ -204,6 +204,8 @@ uniform float uTime;
 uniform float uMirror;
 uniform float uIrisAperture;
 uniform float uTelemetryPulse;
+uniform vec2 uFootL;
+uniform vec2 uFootR;
 uniform sampler2D uShadowMap;
 
 out vec4 outColor;
@@ -234,31 +236,30 @@ float noise2(vec2 p) {
 vec3 studioEnv(vec3 R, float rough) {
   vec3 r = normalize(R);
   float y = r.y;
-  float sharpness = mix(18.0, 1.8, rough * rough);
+  float sharpness = mix(24.0, 2.0, rough * rough);
 
-  // Base ambient chamber (cool light grey sky, brighter horizon, soft dark floor edge)
-  vec3 base = mix(vec3(0.18), vec3(0.68), smoothstep(-0.25, 0.55, y));
-  base = mix(base, vec3(0.95), smoothstep(0.45, 0.98, y));
+  // High-contrast monochrome studio chamber with strong dark negative-fill flags
+  vec3 base = mix(vec3(0.11), vec3(0.54), smoothstep(-0.22, 0.50, y));
+  base = mix(base, vec3(0.92), smoothstep(0.46, 0.98, y));
 
-  // Crucial dark negative-fill vertical studio flags for dramatic sculptural white-on-white modeling
-  float neg1 = pow(max(0.0, dot(r, normalize(vec3(-0.92, 0.10, 0.34)))), sharpness * 0.42);
-  float neg2 = pow(max(0.0, dot(r, normalize(vec3(0.88, -0.02, -0.45)))), sharpness * 0.42);
-  float neg3 = pow(max(0.0, dot(r, normalize(vec3(-0.15, -0.18, -0.96)))), sharpness * 0.32);
-  base *= (1.0 - 0.82 * clamp(neg1 + neg2 * 0.90 + neg3 * 0.72, 0.0, 1.0));
+  float neg1 = pow(max(0.0, dot(r, normalize(vec3(-0.90, 0.08, 0.36)))), sharpness * 0.36);
+  float neg2 = pow(max(0.0, dot(r, normalize(vec3(0.88, -0.02, -0.44)))), sharpness * 0.36);
+  float neg3 = pow(max(0.0, dot(r, normalize(vec3(-0.12, -0.14, -0.96)))), sharpness * 0.30);
+  base *= (1.0 - 0.88 * clamp(neg1 + neg2 * 0.92 + neg3 * 0.78, 0.0, 1.0));
 
-  // Bright overhead circular skylight softbox
-  float topBox = smoothstep(mix(0.62, 0.05, rough), mix(0.88, 0.55, rough), y);
-  vec3 col = base + vec3(1.18) * topBox;
+  // Crisp overhead skylight strip
+  float topBox = smoothstep(mix(0.68, 0.08, rough), mix(0.88, 0.56, rough), y);
+  vec3 col = base + vec3(1.38) * topBox;
 
-  // Twin tall architectural studio window softboxes (image-4!)
-  float winL = pow(max(0.0, dot(r, normalize(vec3(-0.74, 0.34, 0.58)))), sharpness * 0.9);
-  float winR = pow(max(0.0, dot(r, normalize(vec3(0.78, 0.42, 0.46)))), sharpness * 0.9);
-  float rimBack = pow(max(0.0, dot(r, normalize(vec3(0.05, 0.52, -0.85)))), sharpness * 0.7);
-  col += vec3(1.65) * winL + vec3(1.45) * winR + vec3(1.30) * rimBack;
+  // Twin tall architectural studio windows (sharp bright bands on clearcoat ceramic & chrome!)
+  float winL = pow(max(0.0, dot(r, normalize(vec3(-0.72, 0.36, 0.58)))), sharpness * 1.15);
+  float winR = pow(max(0.0, dot(r, normalize(vec3(0.76, 0.44, 0.46)))), sharpness * 1.15);
+  float rimBack = pow(max(0.0, dot(r, normalize(vec3(0.05, 0.52, -0.85)))), sharpness * 0.85);
+  col += vec3(1.85) * winL + vec3(1.62) * winR + vec3(1.55) * rimBack;
 
-  // Soft low alabaster floor bounce card under chin & cheekbones
-  float bounce = smoothstep(-0.15, -0.85, y) * 0.48;
-  col += vec3(0.72) * bounce * (1.0 - rough * 0.2);
+  // Subtle floor bounce card under chin & cheekbones
+  float bounce = smoothstep(-0.12, -0.82, y) * 0.36;
+  col += vec3(0.68) * bounce * (1.0 - rough * 0.2);
 
   return col;
 }
@@ -319,102 +320,134 @@ void main() {
   // --- Matte Lab-in-Heaven Infinite Cyclorama Floor ---
   if (mat == 8) {
     float dist = length(vWorldPos.xz);
-    vec3 floorBase = vec3(0.955, 0.96, 0.966);
+    vec3 floorBase = vec3(0.925, 0.932, 0.942) * (0.94 + 0.11 * exp(-dist * dist * 0.18));
 
-    // Subtle radial calibration hairline rings etched into the white plaster floor
+    // Crisp etched radial calibration rings + subtle degree ticks at r = 0.88m
     float ring = 0.0;
-    float radii[4] = float[4](0.46, 0.88, 1.42, 2.25);
+    float radii[4] = float[4](0.46, 0.88, 1.44, 2.28);
     for (int i = 0; i < 4; i++) {
       float dr = abs(dist - radii[i]);
-      float w = fwidth(dist) * 1.15 + 0.0014;
+      float w = fwidth(dist) * 1.15 + 0.0012;
       ring = max(ring, 1.0 - smoothstep(0.0, w, dr));
     }
-    // Fine cardinal axis hairlines near center
-    float axX = 1.0 - smoothstep(0.0, fwidth(vWorldPos.x) * 1.1 + 0.0012, abs(vWorldPos.x));
-    float axZ = 1.0 - smoothstep(0.0, fwidth(vWorldPos.z) * 1.1 + 0.0012, abs(vWorldPos.z));
-    float crossMask = max(axX, axZ) * smoothstep(0.18, 0.45, dist) * (1.0 - smoothstep(1.38, 1.55, dist));
-    float etch = max(ring * 0.14, crossMask * 0.09) * (1.0 - smoothstep(1.8, 3.8, dist));
+    float ang = atan(vWorldPos.z, vWorldPos.x);
+    float tickPhase = abs(fract(ang * (72.0 / (2.0 * PI)) + 0.5) - 0.5);
+    float tickBand = smoothstep(0.84, 0.86, dist) * (1.0 - smoothstep(0.90, 0.92, dist));
+    float tick = (1.0 - smoothstep(0.0, 0.05, tickPhase)) * tickBand * 0.075;
 
-    float shadow = sampleShadow(vLightPos, max(dot(N, normalize(vec3(0.45, 0.85, 0.42))), 0.0));
-    // Soft grounded radial ambient contact shadow right under both feet
-    float footL = exp(-dot(vWorldPos.xz - vec2(-0.114, 0.03), vWorldPos.xz - vec2(-0.114, 0.03)) * 18.0);
-    float footR = exp(-dot(vWorldPos.xz - vec2(0.114, 0.03), vWorldPos.xz - vec2(0.114, 0.03)) * 18.0);
-    float bodyOcc = exp(-dot(vWorldPos.xz, vWorldPos.xz) * 2.1) * 0.16;
-    float contact = clamp((footL + footR) * 0.50 + bodyOcc, 0.0, 0.64);
+    float axX = 1.0 - smoothstep(0.0, fwidth(vWorldPos.x) * 1.1 + 0.0010, abs(vWorldPos.x));
+    float axZ = 1.0 - smoothstep(0.0, fwidth(vWorldPos.z) * 1.1 + 0.0010, abs(vWorldPos.z));
+    float crossMask = max(axX, axZ) * smoothstep(0.20, 0.46, dist) * (1.0 - smoothstep(1.40, 1.56, dist));
+    float etch = max(max(ring * 0.16, crossMask * 0.095), tick) * (1.0 - smoothstep(1.9, 4.0, dist));
 
-    vec3 col = floorBase * (1.0 - etch) * mix(0.76, 1.0, shadow) * (1.0 - contact);
-    // Distance fade into pure infinite sky backdrop (zero harsh horizon edge!)
-    float fog = smoothstep(2.6, 10.5, dist);
-    vec3 skyCol = vec3(0.952, 0.958, 0.964);
+    float shadow = sampleShadow(vLightPos, max(dot(N, normalize(vec3(0.50, 0.76, 0.42))), 0.0));
+    // Live contact shadows tracking actual foot positions from Rust bone palette
+    vec2 fL = uFootL + vec2(0.0, 0.045);
+    vec2 fR = uFootR + vec2(0.0, 0.045);
+    float footL = exp(-dot(vWorldPos.xz - fL, vWorldPos.xz - fL) * 20.0);
+    float footR = exp(-dot(vWorldPos.xz - fR, vWorldPos.xz - fR) * 20.0);
+    float bodyOcc = exp(-dot(vWorldPos.xz, vWorldPos.xz) * 1.8) * 0.17;
+    float contact = clamp((footL + footR) * 0.52 + bodyOcc, 0.0, 0.68);
+
+    vec3 col = floorBase * (1.0 - etch) * mix(0.68, 1.0, shadow) * (1.0 - contact);
+    float fog = smoothstep(2.4, 9.8, dist);
+    vec3 skyCol = vec3(0.935, 0.942, 0.952);
     col = mix(col, skyCol, fog);
     outColor = vec4(col, 1.0);
     return;
   }
 
   // --- Physically-based Material Parameters (strictly monochrome!) ---
-  vec3 albedo = vec3(0.90);
+  vec3 albedo = vec3(0.84);
   float metallic = 0.0;
   float rough = 0.24;
   float clearcoat = 0.0;
-  float clearcoatRough = 0.07;
+  float clearcoatRough = 0.055;
   vec3 emissive = vec3(0.0);
-  float ao = clamp(vAo, 0.08, 1.0);
+  float ao = clamp(vAo, 0.06, 1.0);
 
   if (mat == 0) {
-    // Glossy Clearcoat Porcelain Ceramic with sculptural studio tonal separation (image-1..4!)
-    float micro = noise2(vUv * 92.0) * 0.04;
-    albedo = vec3(0.845, 0.852, 0.862) * (1.0 - vSeam * 0.82);
-    rough = clamp(0.25 + micro + vSeam * 0.45, 0.10, 0.88);
-    clearcoat = 0.94 * (1.0 - vSeam * 0.9);
-    clearcoatRough = 0.068;
-    // Crisp dark graphite seam groove bevel
-    albedo = mix(vec3(0.085, 0.092, 0.105), albedo, 1.0 - smoothstep(0.42, 0.90, vSeam));
+    // Glossy Clearcoat Porcelain Ceramic with crisp laser-cut graphite panel grooves
+    float micro = noise2(vUv * 110.0) * 0.025;
+    float seamMask = smoothstep(0.18, 0.76, vSeam);
+    albedo = mix(vec3(0.77, 0.78, 0.795), vec3(0.095, 0.102, 0.114), seamMask * 0.85);
+    rough = clamp(0.24 + micro + seamMask * 0.52, 0.10, 0.88);
+    clearcoat = 1.0 * (1.0 - seamMask * 0.92);
+    clearcoatRough = 0.048;
   } else if (mat == 1) {
     // Dark Anodized Titanium endoskeleton frame
-    float micro = noise2(vUv * 120.0) * 0.06;
-    albedo = vec3(0.135, 0.145, 0.160) * (1.0 - vSeam * 0.45);
-    metallic = 0.86;
-    rough = clamp(0.32 + micro, 0.18, 0.62);
+    float micro = noise2(vUv * 128.0) * 0.055;
+    albedo = vec3(0.105, 0.112, 0.125) * (1.0 - smoothstep(0.3, 0.7, vSeam) * 0.45);
+    metallic = 0.88;
+    rough = clamp(0.28 + micro, 0.16, 0.56);
   } else if (mat == 2) {
-    // Brushed Satin Aluminum / Steel inner arms, pistons, ear hub cap
-    float brush = noise2(vec2(vUv.x * 24.0, vUv.y * 280.0)) * 0.11;
-    albedo = vec3(0.76, 0.78, 0.80) * (1.0 - vSeam * 0.4);
-    metallic = 0.94;
-    rough = clamp(0.20 + brush, 0.12, 0.44);
+    // Brushed Satin Aluminum / turned steel inner arms, pistons, ear hub drum
+    float brush = noise2(vec2(vUv.x * 20.0, vUv.y * 320.0)) * 0.09;
+    float lathe = sin(vUv.y * 96.0 * PI) * 0.018;
+    albedo = vec3(0.73, 0.75, 0.775) * (1.0 - smoothstep(0.35, 0.7, vSeam) * 0.42 + lathe);
+    metallic = 0.96;
+    rough = clamp(0.17 + brush, 0.10, 0.36);
   } else if (mat == 3) {
     // Ribbed Woven Carbon Fiber / Graphite neck sleeve
-    float twill = sin((vUv.x * 90.0 + vUv.y * 90.0) * PI) * 0.5 + 0.5;
-    albedo = mix(vec3(0.065), vec3(0.145), twill * 0.55) * (1.0 - vSeam * 0.35);
-    metallic = 0.18;
-    rough = mix(0.58, 0.34, twill);
+    float twill = sin((vUv.x * 96.0 + vUv.y * 96.0) * PI) * 0.5 + 0.5;
+    albedo = mix(vec3(0.048), vec3(0.125), twill * 0.55) * (1.0 - vSeam * 0.35);
+    metallic = 0.22;
+    rough = mix(0.56, 0.30, twill);
   } else if (mat == 4) {
-    // Optical Glass Eye Sclera
-    albedo = vec3(0.86, 0.88, 0.91);
-    rough = 0.06;
+    // Procedural Razor-Sharp Optical Eye (sclera + dark limbus + radial fibers + live pupil!)
+    float phi = vUv.y * PI; // 0 = optical front pole (+Z)
+    float ang = vUv.x * 2.0 * PI;
+    float pupilR = clamp(0.275 - (uIrisAperture - 1.0) * 0.11, 0.17, 0.32);
+    float irisOuter = 0.625;
+    float aa = max(fwidth(phi), 0.008);
+
+    float inIris = 1.0 - smoothstep(irisOuter - aa, irisOuter + aa, phi);
+    float inPupil = 1.0 - smoothstep(pupilR - aa, pupilR + aa, phi);
+    float irisT = clamp((phi - pupilR) / max(irisOuter - pupilR, 0.05), 0.0, 1.0);
+
+    // Intricate monochrome radial collagen fibers
+    float fiber = 0.5 + 0.5 * sin(ang * 32.0 + sin(ang * 7.0) * 0.9);
+    float fiberFine = 0.5 + 0.5 * sin(ang * 74.0 - irisT * 5.0);
+    float radial = mix(0.58, 1.0, fiber * 0.68 + fiberFine * 0.32);
+
+    // Crisp outer dark charcoal limbal ring -> luminous platinum-silver inner collarette
+    float limbus = smoothstep(0.68, 0.98, irisT);
+    vec3 irisCol = mix(vec3(0.78, 0.80, 0.84), vec3(0.22, 0.24, 0.28), irisT * 0.65) * radial;
+    irisCol = mix(irisCol, vec3(0.055, 0.060, 0.068), limbus * 0.92);
+
+    // Sclera gently shadowed near orbital corners so eyeballs sit deeply in socket
+    float scleraShade = 1.0 - smoothstep(0.60, 1.18, phi) * 0.58;
+    vec3 scleraCol = vec3(0.82, 0.835, 0.86) * scleraShade;
+
+    albedo = mix(scleraCol, irisCol, inIris);
+    albedo = mix(albedo, vec3(0.015, 0.017, 0.020), inPupil);
+    rough = 0.04;
     clearcoat = 1.0;
-    clearcoatRough = 0.025;
+    clearcoatRough = 0.018;
+
+    // Subtle monochrome inner collarette luminosity pulsing gently on gaze lock
+    float ringGlow = exp(-pow((irisT - 0.28) / 0.20, 2.0)) * inIris * (1.0 - inPupil);
+    emissive = vec3(0.55 + 0.65 * uTelemetryPulse) * ringGlow * (0.65 + 0.35 * fiber);
   } else if (mat == 5) {
-    // Luminous Monochrome Iris Aperture Ring (modulated live by Rust!)
     float irisRing = sin((vUv.y * 22.0 - uIrisAperture * 1.6) * PI) * 0.5 + 0.5;
-    float radial = sin(vUv.x * 48.0 * PI) * 0.18 + 0.82;
     albedo = vec3(0.92);
     rough = 0.08;
     clearcoat = 1.0;
-    emissive = vec3(1.15 + 0.55 * uTelemetryPulse) * (0.65 + 0.35 * irisRing) * radial;
+    emissive = vec3(1.10 + 0.55 * uTelemetryPulse) * (0.65 + 0.35 * irisRing);
   } else if (mat == 6) {
-    // Whisper-thin monochrome white telemetry slit
-    albedo = vec3(0.95);
-    emissive = vec3(0.95 + 1.15 * uTelemetryPulse);
+    // Whisper-thin monochrome white telemetry indicator
+    albedo = vec3(0.96);
+    emissive = vec3(1.05 + 1.25 * uTelemetryPulse);
   } else if (mat == 7) {
-    // Deep matte black acoustic recess / pupil / soles
-    albedo = vec3(0.038, 0.042, 0.048);
-    rough = 0.84;
+    // Deep matte obsidian acoustic/fastener recesses & soles
+    albedo = vec3(0.028, 0.032, 0.038);
+    rough = 0.86;
   }
 
-  // --- Studio Lighting Rig (3-point architectural softboxes + crisp rim!) ---
-  vec3 keyDir = normalize(vec3(0.46, 0.82, 0.44));
-  vec3 fillDir = normalize(vec3(-0.76, 0.28, 0.58));
-  vec3 rimDir = normalize(vec3(-0.18, 0.46, -0.87));
+  // --- Studio Lighting Rig (dramatic sculptural key + restrained cool fill + crisp rim) ---
+  vec3 keyDir = normalize(vec3(0.50, 0.76, 0.42));
+  vec3 fillDir = normalize(vec3(-0.78, 0.24, 0.54));
+  vec3 rimDir = normalize(vec3(-0.18, 0.48, -0.86));
 
   float NdotL = max(dot(N, keyDir), 0.0);
   float shadow = sampleShadow(vLightPos, NdotL);
@@ -422,9 +455,8 @@ void main() {
   vec3 F0 = mix(vec3(0.04), albedo, metallic);
   vec3 Lo = vec3(0.0);
 
-  // Direct lights
   vec3 lDirs[3] = vec3[3](keyDir, fillDir, rimDir);
-  vec3 lCols[3] = vec3[3](vec3(2.15 * shadow), vec3(0.88), vec3(1.65));
+  vec3 lCols[3] = vec3[3](vec3(2.35 * shadow), vec3(0.48), vec3(1.95));
 
   for (int i = 0; i < 3; i++) {
     vec3 L = lDirs[i];
@@ -433,8 +465,7 @@ void main() {
     float nh = max(dot(N, H), 0.0);
     float hv = max(dot(H, V), 0.0);
 
-    // Subtle wrap shading on matte porcelain for creamy alabaster transition (no harsh CG shadow line)
-    float wrap = (mat == 0) ? clamp((dot(N, L) + 0.16) / 1.16, 0.0, 1.0) : nl;
+    float wrap = (mat == 0) ? clamp((dot(N, L) + 0.14) / 1.14, 0.0, 1.0) : nl;
 
     float D = DistributionGGX(nh, rough);
     float G = GeometrySchlick(NdotV, rough) * GeometrySchlick(max(nl, 0.001), rough);
@@ -443,43 +474,40 @@ void main() {
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     Lo += (kD * albedo / PI * wrap + spec * nl) * lCols[i];
 
-    // Second lobe: crisp porcelain clearcoat glaze!
     if (clearcoat > 0.01) {
       float Dc = DistributionGGX(nh, clearcoatRough);
       float Gc = GeometrySchlick(NdotV, clearcoatRough) * GeometrySchlick(max(nl, 0.001), clearcoatRough);
       float Fc = 0.04 + 0.96 * pow(1.0 - hv, 5.0);
-      Lo += vec3((Dc * Gc * Fc) / max(4.0 * NdotV * max(nl, 0.001), 1e-4)) * clearcoat * nl * lCols[i] * 0.72;
+      Lo += vec3((Dc * Gc * Fc) / max(4.0 * NdotV * max(nl, 0.001), 1e-4)) * clearcoat * nl * lCols[i] * 0.80;
     }
   }
 
   // --- Image-Based Studio Reflection + Ambient ---
   vec3 F_env = fresnelSchlickRough(NdotV, F0, rough);
   vec3 kD_env = (1.0 - F_env) * (1.0 - metallic);
-  vec3 irradiance = mix(vec3(0.42), vec3(0.95), N.y * 0.5 + 0.5);
+  vec3 irradiance = mix(vec3(0.28), vec3(0.92), N.y * 0.5 + 0.5);
   vec3 envSpec = studioEnv(R, rough);
-  vec3 ambient = (kD_env * albedo * irradiance * 0.58 + envSpec * F_env) * ao;
+  vec3 ambient = (kD_env * albedo * irradiance * 0.36 + envSpec * F_env) * ao;
 
   if (clearcoat > 0.01) {
     float FcEnv = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
-    ambient += studioEnv(R, clearcoatRough) * FcEnv * clearcoat * 0.55 * mix(0.55, 1.0, ao);
+    ambient += studioEnv(R, clearcoatRough) * FcEnv * clearcoat * 0.62 * mix(0.45, 1.0, ao);
   }
 
-  // Sculpted silhouette rim sheen on dark anodized titanium & porcelain edge depth
-  float rimSheen = pow(1.0 - NdotV, 3.2);
+  float rimSheen = pow(1.0 - NdotV, 3.0);
   if (mat == 1 || mat == 3) {
-    ambient += vec3(0.28) * rimSheen * ao;
+    ambient += vec3(0.32) * rimSheen * ao;
   } else if (mat == 0) {
-    // Whisper-subtle dark Fresnel contour edge grounds white ceramic cleanly against white lab backdrop!
-    ambient *= mix(1.0, 0.74, pow(1.0 - NdotV, 2.2));
+    // Crisp dark Fresnel contour grounds white ceramic vividly against bright studio backdrop
+    ambient *= mix(1.0, 0.62, pow(1.0 - NdotV, 2.0));
   }
 
   vec3 color = ambient + Lo + emissive;
 
-  // Mirrored floor reflection fades gracefully with height & fresnel
   if (uMirror < 0.0) {
-    float hFade = exp(vWorldPos.y * 1.45);
-    float alpha = clamp(hFade * 0.24, 0.0, 0.24);
-    outColor = vec4(color * 0.92, alpha);
+    float hFade = exp(vWorldPos.y * 1.38);
+    float alpha = clamp(hFade * 0.27, 0.0, 0.27);
+    outColor = vec4(color * 0.90, alpha);
     return;
   }
 
@@ -503,39 +531,73 @@ float hash(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
-void main() {
-  vec3 c = texture(uColor, vUv).rgb;
+float luma3(vec3 c) {
+  return dot(c, vec3(0.299, 0.587, 0.114));
+}
 
-  // Lightweight single-pass soft radial bloom ONLY on crisp HDR glints / glowing irises
+// Lightweight FXAA edge smoother eliminating jaggies across silhouettes, ear spokes & rings.
+vec3 sampleFXAA(sampler2D tex, vec2 uv, vec2 texel) {
+  vec3 rgbM = texture(tex, uv).rgb;
+  vec3 rgbNW = texture(tex, uv + vec2(-1.0, -1.0) * texel).rgb;
+  vec3 rgbNE = texture(tex, uv + vec2(1.0, -1.0) * texel).rgb;
+  vec3 rgbSW = texture(tex, uv + vec2(-1.0, 1.0) * texel).rgb;
+  vec3 rgbSE = texture(tex, uv + vec2(1.0, 1.0) * texel).rgb;
+
+  float lM = luma3(rgbM);
+  float lNW = luma3(rgbNW);
+  float lNE = luma3(rgbNE);
+  float lSW = luma3(rgbSW);
+  float lSE = luma3(rgbSE);
+
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+  float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(0.0312, lMax * 0.085)) return rgbM;
+
+  vec2 dir = vec2(
+    -((lNW + lNE) - (lSW + lSE)),
+    ((lNW + lSW) - (lNE + lSE))
+  );
+  float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+  dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * texel;
+
+  vec3 rgbA = 0.5 * (texture(tex, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(tex, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+  vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(tex, uv + dir * -0.5).rgb + texture(tex, uv + dir * 0.5).rgb);
+  float lB = luma3(rgbB);
+  return (lB < lMin || lB > lMax) ? rgbA : rgbB;
+}
+
+void main() {
+  vec3 c = sampleFXAA(uColor, vUv, uTexel);
+
+  // Smooth circular radial HDR bloom strictly on bright optical glints & micro indicators
   vec3 bloom = vec3(0.0);
   float wSum = 0.0;
-  for (int y = -2; y <= 2; y++) {
-    for (int x = -2; x <= 2; x++) {
-      vec2 off = vec2(float(x), float(y)) * uTexel * 3.8;
-      vec3 s = texture(uColor, vUv + off).rgb;
-      float lum = dot(s, vec3(0.299, 0.587, 0.114));
-      float bright = max(lum - 1.18, 0.0);
-      float w = exp(-float(x * x + y * y) * 0.18);
-      bloom += s * bright * w;
-      wSum += w;
-    }
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i) + 0.5;
+    float r = sqrt(fi / 12.0) * 10.0;
+    float a = fi * 2.3999632;
+    vec2 off = vec2(cos(a), sin(a)) * uTexel * r;
+    vec3 s = texture(uColor, vUv + off).rgb;
+    float bright = max(luma3(s) - 1.32, 0.0);
+    float w = exp(-r * r * 0.028);
+    bloom += s * bright * w;
+    wSum += w;
   }
-  c += (bloom / max(wSum, 1e-4)) * 0.28;
+  c += (bloom / max(wSum, 1e-4)) * 0.24;
 
-  // Tone map + sRGB gamma
-  c = aces(c * 0.96);
-  // Enforce pure refined monochrome coolness (lab in heaven!)
-  float g = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(g), c, 0.15);
+  // ACES Filmic monochrome cool studio grade
+  c = aces(c * 0.94);
+  float g = luma3(c);
+  c = mix(vec3(g), c, 0.14);
   c = pow(c, vec3(1.0 / 2.2));
 
-  // Whisper-subtle optical vignette
+  // Subtle architectural studio vignette
   vec2 d = vUv - 0.5;
-  float vig = 1.0 - dot(d, d) * 0.18;
-  c *= vig;
+  c *= 1.0 - dot(d, d) * 0.22;
 
-  // Ultra-fine film grain eliminates banding across white cyclorama gradients
-  float grain = (hash(vUv * 1024.0 + fract(uTime)) - 0.5) * 0.008;
+  // Anti-banding fine film grain
+  float grain = (hash(vUv * 1024.0 + fract(uTime)) - 0.5) * 0.007;
   c = clamp(c + grain, 0.0, 1.0);
 
   outColor = vec4(c, 1.0);
@@ -600,6 +662,8 @@ export class HumanoidRenderer {
       time: gl.getUniformLocation(this.pbrProg, "uTime"),
       iris: gl.getUniformLocation(this.pbrProg, "uIrisAperture"),
       pulse: gl.getUniformLocation(this.pbrProg, "uTelemetryPulse"),
+      footL: gl.getUniformLocation(this.pbrProg, "uFootL"),
+      footR: gl.getUniformLocation(this.pbrProg, "uFootR"),
       shadowMap: gl.getUniformLocation(this.pbrProg, "uShadowMap"),
     };
     this.uPost = {
@@ -755,6 +819,8 @@ export class HumanoidRenderer {
     gl.uniform1f(this.uPbr.time, hud[10]);
     gl.uniform1f(this.uPbr.iris, hud[7]);
     gl.uniform1f(this.uPbr.pulse, hud[8]);
+    gl.uniform2f(this.uPbr.footL, bones[29 * 16 + 12], bones[29 * 16 + 14]);
+    gl.uniform2f(this.uPbr.footR, bones[32 * 16 + 12], bones[32 * 16 + 14]);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.uniform1i(this.uPbr.shadowMap, 0);

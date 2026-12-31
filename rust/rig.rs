@@ -24,9 +24,9 @@ pub const MENU_TARGETS: [Vec3; 6] = [
 ];
 
 /// Subtle personality profile per menu item (curiosity head roll, iris aperture, poise gesture).
-const ITEM_ROLL: [f32; 6] = [-0.14, 0.08, -0.09, 0.14, -0.08, 0.10];
-const ITEM_IRIS: [f32; 6] = [1.28, 1.05, 0.90, 1.26, 1.08, 0.88];
-const ITEM_ARM_LIFT: [f32; 6] = [0.22, 0.16, 0.08, 0.22, 0.16, 0.08];
+const ITEM_ROLL: [f32; 6] = [-0.12, 0.06, -0.08, 0.12, -0.06, 0.09];
+const ITEM_IRIS: [f32; 6] = [1.28, 1.04, 0.84, 1.26, 1.06, 0.82];
+const ITEM_ARM_LIFT: [f32; 6] = [0.14, 0.09, 0.04, 0.14, 0.09, 0.04];
 
 pub struct Rig {
     pub bones: [Mat4; MAX_BONES],
@@ -166,13 +166,13 @@ impl Rig {
             clav_l_lift: Spring::new(0.0, 6.2, 0.86),
             clav_r_lift: Spring::new(0.0, 6.2, 0.86),
 
-            arm_l_pitch: Spring::new(0.04, 4.4, 0.86),
-            arm_l_roll: Spring::new(0.08, 4.6, 0.88),
-            elbow_l: Spring::new(0.18, 5.0, 0.86),
+            arm_l_pitch: Spring::new(0.03, 4.4, 0.86),
+            arm_l_roll: Spring::new(-0.16, 4.6, 0.88),
+            elbow_l: Spring::new(0.24, 5.0, 0.86),
             wrist_l_pitch: Spring::new(0.0, 6.0, 0.84),
-            arm_r_pitch: Spring::new(0.04, 4.4, 0.86),
-            arm_r_roll: Spring::new(-0.08, 4.6, 0.88),
-            elbow_r: Spring::new(0.18, 5.0, 0.86),
+            arm_r_pitch: Spring::new(0.03, 4.4, 0.86),
+            arm_r_roll: Spring::new(0.16, 4.6, 0.88),
+            elbow_r: Spring::new(0.24, 5.0, 0.86),
             wrist_r_pitch: Spring::new(0.0, 6.0, 0.84),
 
             finger_curl_l: mk_fingers(7.5),
@@ -357,41 +357,43 @@ impl Rig {
         self.gaze_lock = self.lock_spring.step(lock_tgt, dt);
         self.telemetry_pulse = 0.28 + 0.14 * breath + 0.58 * self.gaze_lock * (0.85 + 0.15 * (self.time * 4.5).sin());
 
-        // --- Pelvis weight shift & poise ---
-        let p_shift_tgt = if hovering { side_sign * 0.036 } else { breath_slow * 0.010 };
-        let p_drop_tgt = if hovering { -0.010 - (0.04 * (self.hover_index % 3) as f32 * 0.22) } else { -0.004 * (1.0 - breath) };
-        let p_roll_tgt = if hovering { -side_sign * 0.032 } else { 0.0 };
+        // --- Pelvis weight shift & poise (taller gaze on top items, lower attentive dip on bottom) ---
+        let tier = if hovering { (self.hover_index % 3) as f32 } else { 1.0 };
+        let p_shift_tgt = if hovering { side_sign * 0.042 } else { breath_slow * 0.008 };
+        let p_drop_tgt = if hovering { -0.006 - tier * 0.012 } else { -0.003 * (1.0 - breath) };
+        let p_roll_tgt = if hovering { -side_sign * 0.038 } else { breath_slow * 0.006 };
         let pelvis_x = self.pelvis_shift_x.step(p_shift_tgt, dt);
         let pelvis_drop = self.pelvis_drop.step(p_drop_tgt, dt);
         let pelvis_roll = self.pelvis_roll.step(p_roll_tgt, dt);
 
-        // --- Clavicles & poised asymmetric arms + staggered 5-finger articulation wave ---
+        // --- Clavicles & poised contrapposto arms + staggered 5-finger articulation wave ---
         let arm_lift = if hovering { ITEM_ARM_LIFT[self.hover_index as usize] } else { 0.0 };
         let l_near = hovering && is_left;
         let r_near = hovering && !is_left;
 
-        let clav_l = self.clav_l_lift.step(0.022 * breath + if l_near { 0.065 } else { -0.015 * hover_amt }, dt);
-        let clav_r = self.clav_r_lift.step(0.022 * breath + if r_near { 0.065 } else { -0.015 * hover_amt }, dt);
+        let clav_l = self.clav_l_lift.step(0.018 * breath + if l_near { 0.048 } else { -0.014 * hover_amt }, dt);
+        let clav_r = self.clav_r_lift.step(0.018 * breath + if r_near { 0.048 } else { -0.014 * hover_amt }, dt);
 
-        let a_lp = self.arm_l_pitch.step(if l_near { -0.24 - arm_lift * 0.85 } else if r_near { 0.08 } else { 0.04 + 0.02 * breath_slow }, dt);
-        let a_lr = self.arm_l_roll.step(if l_near { -0.20 - arm_lift * 0.3 } else { -0.135 - 0.015 * breath }, dt);
-        let el_l = self.elbow_l.step(if l_near { 0.56 + arm_lift * 0.9 } else { 0.22 + 0.03 * breath }, dt);
-        let wr_l = self.wrist_l_pitch.step(if l_near { -0.18 } else { 0.04 }, dt);
+        // Subtle serene contrapposto counter-balance (never stiffly flapping sideways)
+        let a_lp = self.arm_l_pitch.step(if l_near { -0.14 - arm_lift * 0.85 } else if r_near { 0.06 } else { 0.03 + 0.015 * breath_slow }, dt);
+        let a_lr = self.arm_l_roll.step(if l_near { -0.185 - arm_lift * 0.25 } else { -0.158 - 0.012 * breath }, dt);
+        let el_l = self.elbow_l.step(if l_near { 0.36 + arm_lift * 0.95 } else { 0.24 + 0.025 * breath }, dt);
+        let wr_l = self.wrist_l_pitch.step(if l_near { -0.12 } else { 0.03 }, dt);
 
-        let a_rp = self.arm_r_pitch.step(if r_near { -0.24 - arm_lift * 0.85 } else if l_near { 0.08 } else { 0.04 - 0.02 * breath_slow }, dt);
-        let a_rr = self.arm_r_roll.step(if r_near { 0.20 + arm_lift * 0.3 } else { 0.135 + 0.015 * breath }, dt);
-        let el_r = self.elbow_r.step(if r_near { 0.56 + arm_lift * 0.9 } else { 0.22 + 0.03 * breath }, dt);
-        let wr_r = self.wrist_r_pitch.step(if r_near { -0.18 } else { 0.04 }, dt);
+        let a_rp = self.arm_r_pitch.step(if r_near { -0.14 - arm_lift * 0.85 } else if l_near { 0.06 } else { 0.03 - 0.015 * breath_slow }, dt);
+        let a_rr = self.arm_r_roll.step(if r_near { 0.185 + arm_lift * 0.25 } else { 0.158 + 0.012 * breath }, dt);
+        let el_r = self.elbow_r.step(if r_near { 0.36 + arm_lift * 0.95 } else { 0.24 + 0.025 * breath }, dt);
+        let wr_r = self.wrist_r_pitch.step(if r_near { -0.12 } else { 0.03 }, dt);
 
         // Staggered delicate finger wave when near-side arm responds
         let mut fc_l = [0.0f32; 5];
         let mut fc_r = [0.0f32; 5];
         for i in 0..5 {
-            let phase = (self.hover_elapsed - i as f32 * 0.065).max(0.0);
-            let wave = (phase * 2.8).sin() * (-phase * 1.4).exp() * 0.20;
-            let base = 0.16 + i as f32 * 0.055;
-            let l_tgt = if l_near { base + 0.22 + wave } else { base + 0.03 * breath };
-            let r_tgt = if r_near { base + 0.22 + wave } else { base + 0.03 * breath };
+            let phase = (self.hover_elapsed - i as f32 * 0.060).max(0.0);
+            let wave = (phase * 2.8).sin() * (-phase * 1.4).exp() * 0.16;
+            let base = 0.22 + i as f32 * 0.065;
+            let l_tgt = if l_near { base + 0.16 + wave } else { base + 0.025 * breath };
+            let r_tgt = if r_near { base + 0.16 + wave } else { base + 0.025 * breath };
             fc_l[i] = self.finger_curl_l[i].step(l_tgt, dt);
             fc_r[i] = self.finger_curl_r[i].step(r_tgt, dt);
         }
@@ -542,48 +544,48 @@ impl Rig {
             let sh_fwd = sh_down.cross(sh_right).norm();
             b[b_sh as usize] = Mat4::from_basis(knee_w, sh_right, sh_down.scale(-1.0), sh_fwd);
 
-            // Feet stay flat and flush on the alabaster floor with tiny outward stance toe-out!
-            b[b_ft as usize] = Mat4::translate(foot_ankle_w).mul(Mat4::rot_y(side * 0.11));
+        // Feet stay flat and flush on the alabaster floor with subtle natural toe-out
+        b[b_ft as usize] = Mat4::translate(foot_ankle_w).mul(Mat4::rot_y(side * 0.12));
         }
 
-        // --- Live anchor-to-anchor hydraulic neck pistons (image-1.png signature detail!) ---
-        let n_piston_l_top = head_m.transform_point(Vec3::new(-0.024, 0.008, 0.016));
-        let n_piston_l_bot = thorax_m.transform_point(Vec3::new(-0.036, 0.228, 0.036));
+        // --- Live anchor-to-anchor hydraulic neck pistons seated cleanly behind chin ---
+        let n_piston_l_top = head_m.transform_point(Vec3::new(-0.022, 0.018, 0.012));
+        let n_piston_l_bot = thorax_m.transform_point(Vec3::new(-0.032, 0.232, 0.028));
         let n_piston_l_mid = n_piston_l_bot.lerp(n_piston_l_top, 0.56);
-        b[B_NECK_PISTON_0 as usize] = Mat4::align_segment(n_piston_l_bot, n_piston_l_mid, 0.0068);
-        b[B_NECK_PISTON_1 as usize] = Mat4::align_segment(n_piston_l_mid, n_piston_l_top, 0.0044);
+        b[B_NECK_PISTON_0 as usize] = Mat4::align_segment(n_piston_l_bot, n_piston_l_mid, 0.0056);
+        b[B_NECK_PISTON_1 as usize] = Mat4::align_segment(n_piston_l_mid, n_piston_l_top, 0.0036);
 
-        let n_piston_r_top = head_m.transform_point(Vec3::new(0.024, 0.008, 0.016));
-        let n_piston_r_bot = thorax_m.transform_point(Vec3::new(0.036, 0.228, 0.036));
+        let n_piston_r_top = head_m.transform_point(Vec3::new(0.022, 0.018, 0.012));
+        let n_piston_r_bot = thorax_m.transform_point(Vec3::new(0.032, 0.232, 0.028));
         let n_piston_r_mid = n_piston_r_bot.lerp(n_piston_r_top, 0.56);
-        b[B_NECK_PISTON_2 as usize] = Mat4::align_segment(n_piston_r_bot, n_piston_r_mid, 0.0068);
-        b[B_NECK_PISTON_3 as usize] = Mat4::align_segment(n_piston_r_mid, n_piston_r_top, 0.0044);
+        b[B_NECK_PISTON_2 as usize] = Mat4::align_segment(n_piston_r_bot, n_piston_r_mid, 0.0056);
+        b[B_NECK_PISTON_3 as usize] = Mat4::align_segment(n_piston_r_mid, n_piston_r_top, 0.0036);
 
-        // Side-rear neck tendon damper rods
-        let ten_l_top = head_m.transform_point(Vec3::new(-0.044, 0.020, -0.028));
-        let ten_l_bot = thorax_m.transform_point(Vec3::new(-0.068, 0.232, -0.032));
-        b[B_NECK_TENDON_L as usize] = Mat4::align_segment(ten_l_bot, ten_l_top, 0.0058);
+        // Side-rear neck tendon damper rods tucked smoothly between occipital base & trapezius
+        let ten_l_top = head_m.transform_point(Vec3::new(-0.042, 0.024, -0.030));
+        let ten_l_bot = thorax_m.transform_point(Vec3::new(-0.056, 0.236, -0.030));
+        b[B_NECK_TENDON_L as usize] = Mat4::align_segment(ten_l_bot, ten_l_top, 0.0046);
 
-        let ten_r_top = head_m.transform_point(Vec3::new(0.044, 0.020, -0.028));
-        let ten_r_bot = thorax_m.transform_point(Vec3::new(0.068, 0.232, -0.032));
-        b[B_NECK_TENDON_R as usize] = Mat4::align_segment(ten_r_bot, ten_r_top, 0.0058);
+        let ten_r_top = head_m.transform_point(Vec3::new(0.042, 0.024, -0.030));
+        let ten_r_bot = thorax_m.transform_point(Vec3::new(0.056, 0.236, -0.030));
+        b[B_NECK_TENDON_R as usize] = Mat4::align_segment(ten_r_bot, ten_r_top, 0.0046);
 
-        // Waist oblique hydraulic stabilizers connecting pelvis -> thorax!
-        let w_l_bot = pelvis_m.transform_point(Vec3::new(-0.106, 0.062, -0.012));
-        let w_l_top = thorax_m.transform_point(Vec3::new(-0.108, 0.030, -0.008));
+        // Waist oblique hydraulic stabilizers routed cleanly inside lateral oblique channels
+        let w_l_bot = pelvis_m.transform_point(Vec3::new(-0.090, 0.068, -0.006));
+        let w_l_top = thorax_m.transform_point(Vec3::new(-0.096, 0.026, -0.006));
         let w_l_mid = w_l_bot.lerp(w_l_top, 0.55);
-        b[B_WAIST_STRUT_L0 as usize] = Mat4::align_segment(w_l_bot, w_l_mid, 0.0072);
-        b[B_WAIST_STRUT_L1 as usize] = Mat4::align_segment(w_l_mid, w_l_top, 0.0046);
+        b[B_WAIST_STRUT_L0 as usize] = Mat4::align_segment(w_l_bot, w_l_mid, 0.0058);
+        b[B_WAIST_STRUT_L1 as usize] = Mat4::align_segment(w_l_mid, w_l_top, 0.0038);
 
-        let w_r_bot = pelvis_m.transform_point(Vec3::new(0.106, 0.062, -0.012));
-        let w_r_top = thorax_m.transform_point(Vec3::new(0.108, 0.030, -0.008));
+        let w_r_bot = pelvis_m.transform_point(Vec3::new(0.090, 0.068, -0.006));
+        let w_r_top = thorax_m.transform_point(Vec3::new(0.096, 0.026, -0.006));
         let w_r_mid = w_r_bot.lerp(w_r_top, 0.55);
-        b[B_WAIST_STRUT_R0 as usize] = Mat4::align_segment(w_r_bot, w_r_mid, 0.0072);
-        b[B_WAIST_STRUT_R1 as usize] = Mat4::align_segment(w_r_mid, w_r_top, 0.0046);
+        b[B_WAIST_STRUT_R0 as usize] = Mat4::align_segment(w_r_bot, w_r_mid, 0.0058);
+        b[B_WAIST_STRUT_R1 as usize] = Mat4::align_segment(w_r_mid, w_r_top, 0.0038);
 
         // Inner cervical central core shaft
-        let sp_bot = thorax_m.transform_point(Vec3::new(0.0, 0.240, 0.002));
-        let sp_top = head_m.transform_point(Vec3::new(0.0, 0.016, -0.004));
+        let sp_bot = thorax_m.transform_point(Vec3::new(0.0, 0.238, -0.004));
+        let sp_top = head_m.transform_point(Vec3::new(0.0, 0.018, -0.008));
         b[B_SPINE_CORE as usize] = Mat4::align_segment(sp_bot, sp_top, 0.011);
 
         self.bones = b;
