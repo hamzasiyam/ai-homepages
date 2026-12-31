@@ -141,10 +141,23 @@ mod tests {
             for x in &eng.bone_flat {
                 assert!(x.is_finite(), "non-finite bone matrix on target {target}");
             }
-            let foot_l_y = eng.rig.bones[anatomy::B_FOOT_L as usize].m[13];
-            let foot_r_y = eng.rig.bones[anatomy::B_FOOT_R as usize].m[13];
-            assert!((foot_l_y - anatomy::ANKLE_Y).abs() < 0.008, "left foot drifted: {foot_l_y}");
-            assert!((foot_r_y - anatomy::ANKLE_Y).abs() < 0.008, "right foot drifted: {foot_r_y}");
+            // Toe caps never leave the floor. Only the free (far-side) foot may roll its heel up,
+            // and only while an item is hovered; the weighted foot stays flat.
+            let toe_rest_y = anatomy::ANKLE_Y + anatomy::TOE_HINGE.y;
+            for (side, b_ft, b_toe) in [
+                (-1.0f32, anatomy::B_FOOT_L, anatomy::B_TOE_L),
+                (1.0, anatomy::B_FOOT_R, anatomy::B_TOE_R),
+            ] {
+                let toe_y = eng.rig.bones[b_toe as usize].m[13];
+                assert!((toe_y - toe_rest_y).abs() < 1e-4, "toe cap {b_toe} left the floor: {toe_y}");
+                let lift = eng.rig.bones[b_ft as usize].m[13] - anatomy::ANKLE_Y;
+                let free = target >= 0 && (target < 3) == (side > 0.0);
+                if free {
+                    assert!(lift > 0.004 && lift < 0.03, "free heel {b_ft} lift out of range on {target}: {lift}");
+                } else {
+                    assert!(lift.abs() < 0.008, "planted foot {b_ft} drifted on {target}: {lift}");
+                }
+            }
             // Verify legs stay right-handed and forward-facing (+Z column 2 dot world +Z > 0.7)
             for leg_b in [anatomy::B_THIGH_L, anatomy::B_SHIN_L, anatomy::B_THIGH_R, anatomy::B_SHIN_R] {
                 let fwd_z = eng.rig.bones[leg_b as usize].m[10];
@@ -161,5 +174,40 @@ mod tests {
         }
         assert!(yaw_left < -0.25, "head failed to turn left: {yaw_left}");
         assert!(yaw_right > 0.25, "head failed to turn right: {yaw_right}");
+    }
+
+    #[test]
+    fn soles_touch_the_floor_and_fingers_curl_into_the_palm() {
+        let eng = unsafe { Box::from_raw(engine_create()) };
+        let bones = &eng.rig.bones;
+        // Rest pose: each sole meets the floor (y = 0) without sinking through it.
+        for feet in [[anatomy::B_FOOT_L, anatomy::B_TOE_L], [anatomy::B_FOOT_R, anatomy::B_TOE_R]] {
+            let mut min_y = f32::MAX;
+            for v in eng.mesh.verts.chunks_exact(mesh::STRIDE_F32) {
+                let b = v[10] as u32;
+                if feet.contains(&b) {
+                    min_y = min_y.min(bones[b as usize].transform_point(math::Vec3::new(v[0], v[1], v[2])).y);
+                }
+            }
+            assert!((0.0..0.002).contains(&min_y), "sole floats or sinks: min y {min_y}");
+        }
+        // Finger frames stay rigid and right-handed (a mirrored frame would cull the shells),
+        // and every fingertip sits on the palm side of the hand (-side x in hand space).
+        for (side, b_hand, b_fg) in [
+            (-1.0f32, anatomy::B_HAND_L, anatomy::B_FINGERS_L),
+            (1.0, anatomy::B_HAND_R, anatomy::B_FINGERS_R),
+        ] {
+            let h = bones[b_hand as usize].m;
+            for (fi, f) in anatomy::FINGERS.iter().enumerate() {
+                let tip_m = bones[(b_fg + 3 * fi as u32 + 2) as usize];
+                let col = |i: usize| math::Vec3::new(tip_m.m[i * 4], tip_m.m[i * 4 + 1], tip_m.m[i * 4 + 2]);
+                let det = col(0).cross(col(1)).dot(col(2));
+                assert!((det - 1.0).abs() < 1e-3, "finger {fi} frame not rigid right-handed: det {det}");
+                let tip = tip_m.transform_point(math::Vec3::new(0.0, -f.len[2], 0.0));
+                let rel = math::Vec3::new(tip.x - h[12], tip.y - h[13], tip.z - h[14]);
+                let palm_x = rel.dot(math::Vec3::new(h[0], h[1], h[2]));
+                assert!(side * palm_x < 0.0, "finger {fi} curls away from the palm: x {palm_x}");
+            }
+        }
     }
 }

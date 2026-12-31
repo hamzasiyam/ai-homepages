@@ -6,10 +6,10 @@
 
 use crate::math::{clamp, gauss, gauss2, smoothstep, Vec3};
 use crate::mesh::*;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-// --- Bone palette indices (MAX_BONES = 64) ---
-pub const MAX_BONES: usize = 64;
+// --- Bone palette indices (MAX_BONES = 76, uploaded as one std140 uniform block) ---
+pub const MAX_BONES: usize = 76;
 
 pub const B_WORLD: u32 = 0;
 pub const B_PELVIS: u32 = 1;
@@ -45,20 +45,23 @@ pub const B_THIGH_R: u32 = 30;
 pub const B_SHIN_R: u32 = 31;
 pub const B_FOOT_R: u32 = 32;
 
-pub const B_FINGERS_L: u32 = 33; // 33..42
-pub const B_FINGERS_R: u32 = 43; // 43..52
+// 5 fingers x 3 phalanx bones each, thumb first: finger f, phalanx k = B_FINGERS_* + 3 f + k.
+pub const B_FINGERS_L: u32 = 33; // 33..47
+pub const B_FINGERS_R: u32 = 48; // 48..62
 
-pub const B_NECK_PISTON_0: u32 = 53;
-pub const B_NECK_PISTON_1: u32 = 54;
-pub const B_NECK_PISTON_2: u32 = 55;
-pub const B_NECK_PISTON_3: u32 = 56;
-pub const B_WAIST_STRUT_L0: u32 = 57;
-pub const B_WAIST_STRUT_L1: u32 = 58;
-pub const B_WAIST_STRUT_R0: u32 = 59;
-pub const B_WAIST_STRUT_R1: u32 = 60;
-pub const B_NECK_TENDON_L: u32 = 61;
-pub const B_NECK_TENDON_R: u32 = 62;
-pub const B_SPINE_CORE: u32 = 63;
+pub const B_NECK_PISTON_0: u32 = 63;
+pub const B_NECK_PISTON_1: u32 = 64;
+pub const B_NECK_PISTON_2: u32 = 65;
+pub const B_NECK_PISTON_3: u32 = 66;
+pub const B_WAIST_STRUT_L0: u32 = 67;
+pub const B_WAIST_STRUT_L1: u32 = 68;
+pub const B_WAIST_STRUT_R0: u32 = 69;
+pub const B_WAIST_STRUT_R1: u32 = 70;
+pub const B_NECK_TENDON_L: u32 = 71;
+pub const B_NECK_TENDON_R: u32 = 72;
+pub const B_SPINE_CORE: u32 = 73;
+pub const B_TOE_L: u32 = 74;
+pub const B_TOE_R: u32 = 75;
 
 // --- Anatomical canonical dimensions (meters, feet on Y=0, facing +Z) ---
 pub const PELVIS_Y: f32 = 0.938;
@@ -114,6 +117,34 @@ pub const SHOULDER_FROM_CLAV_Y: f32 = -0.022;
 pub const SHOULDER_FROM_CLAV_Z: f32 = -0.008;
 pub const UPPER_ARM_LEN: f32 = 0.285;
 pub const FOREARM_LEN: f32 = 0.258;
+
+/// Toe-cap hinge across the ball of the foot, in foot-bone space (floor at y = -ANKLE_Y).
+/// The toe cap bone sits here; a heel lift pivots the rest of the foot about this axis.
+pub const TOE_HINGE: Vec3 = Vec3::new(0.0, 0.012 - ANKLE_Y, 0.096);
+
+/// One finger chain in hand-bone space (palm faces -side x, thumb side is +z, fingers run -y).
+pub struct Finger {
+    /// MCP knuckle (thumb: CMC base); x is mirrored by the side sign.
+    pub anchor: Vec3,
+    /// Phalanx radius at the knuckle.
+    pub r: f32,
+    /// Bone lengths: P1, P2, P3 (thumb: metacarpal, proximal, distal).
+    pub len: [f32; 3],
+}
+
+/// Thumb first, then index..pinky. MCP knuckles follow `knuckle_y`'s arc.
+pub const FINGERS: [Finger; 5] = [
+    Finger { anchor: Vec3::new(-0.008, -0.024, 0.024), r: 0.0090, len: [0.040, 0.030, 0.025] },
+    Finger { anchor: Vec3::new(0.0, -0.0830, 0.0255), r: 0.0080, len: [0.038, 0.024, 0.019] },
+    Finger { anchor: Vec3::new(0.0, -0.0870, 0.0085), r: 0.0083, len: [0.042, 0.027, 0.020] },
+    Finger { anchor: Vec3::new(0.0, -0.0851, -0.0085), r: 0.0078, len: [0.039, 0.025, 0.019] },
+    Finger { anchor: Vec3::new(0.0, -0.0780, -0.0245), r: 0.0066, len: [0.031, 0.019, 0.017] },
+];
+
+/// Knuckle-line arc in hand space: y of the MCP joints as a function of z (middle finger lowest).
+fn knuckle_y(z: f32) -> f32 {
+    -0.0868 - 0.110 * z + 10.2 * z * z
+}
 
 pub fn build_humanoid_mesh() -> Mesh {
     let mut m = Mesh::with_capacity(96_000, 180_000);
@@ -472,12 +503,13 @@ fn build_head(m: &mut Mesh) {
             B_HEAD,
             0.45,
         );
+        // Outer face 1 mm behind the spinning stator ring's face (coplanar faces z-fought in blocks).
         m.add_ring_axis(
-            ear_c.add(Vec3::new(-side * 0.004, 0.0, 0.0)),
+            ear_c.add(Vec3::new(-side * 0.0045, 0.0, 0.0)),
             ax,
             0.0282,
             0.0326,
-            0.030,
+            0.029,
             72,
             MAT_GRAPHITE_MATTE,
             0.22,
@@ -767,12 +799,14 @@ fn build_ear_hubs(m: &mut Mesh) {
             outer_b,
             0.35,
         );
+        // Axial faces: stator 0.0080, groove 0.0077, turbine 0.0097, porcelain cap 0.01035. Every
+        // detail below sits 0.3..0.9 mm proud of the face it rides on (buried ones never show).
         m.add_ring_axis(
-            Vec3::new(side * 0.0048, 0.0, 0.0),
+            Vec3::new(side * 0.0040, 0.0, 0.0),
             axis,
             0.0224,
             0.0274,
-            0.009,
+            0.0074,
             64,
             MAT_GRAPHITE_MATTE,
             0.32,
@@ -781,8 +815,8 @@ fn build_ear_hubs(m: &mut Mesh) {
         );
         for k in 0..24 {
             let a = (k as f32 / 24.0) * TAU;
-            let p0 = Vec3::new(side * 0.0062, a.sin() * 0.0240, a.cos() * 0.0240);
-            let p1 = Vec3::new(side * 0.0062, a.sin() * 0.0312, a.cos() * 0.0312);
+            let p0 = Vec3::new(side * 0.0080, a.sin() * 0.0240, a.cos() * 0.0240);
+            let p1 = Vec3::new(side * 0.0080, a.sin() * 0.0312, a.cos() * 0.0312);
             let mat = if k % 4 == 0 { MAT_CHROME_SATIN } else { MAT_TITANIUM_DARK };
             m.add_capsule(p0, p1, 0.0009, 0.0009, 8, 4, mat, 0.85, outer_b, 0.12);
         }
@@ -807,7 +841,7 @@ fn build_ear_hubs(m: &mut Mesh) {
             0.08,
         );
         m.add_ring_axis(
-            Vec3::new(side * 0.0078, 0.0, 0.0),
+            Vec3::new(side * 0.0087, 0.0, 0.0),
             axis,
             0.0174,
             0.0190,
@@ -831,7 +865,7 @@ fn build_ear_hubs(m: &mut Mesh) {
             0.06,
         );
         m.add_ring_axis(
-            Vec3::new(side * 0.0090, 0.0, 0.0),
+            Vec3::new(side * 0.0095, 0.0, 0.0),
             axis,
             0.0130,
             0.0142,
@@ -844,7 +878,7 @@ fn build_ear_hubs(m: &mut Mesh) {
         );
         for k in 0..3 {
             let a = (k as f32 / 3.0) * TAU;
-            let p = Vec3::new(side * 0.0095, a.sin() * 0.0092, a.cos() * 0.0092);
+            let p = Vec3::new(side * 0.0100, a.sin() * 0.0092, a.cos() * 0.0092);
             m.add_disc_axis(p, axis, 0.0014, 0.0018, 0.0003, 6, MAT_CHROME_SATIN, 0.88, inner_b, 0.25);
         }
         m.add_disc_axis(
@@ -907,10 +941,14 @@ fn build_neck(m: &mut Mesh) {
 fn build_thorax(m: &mut Mesh) {
     // 1. Recessed dark anodized inner ribcage core (tucked strictly inside porcelain cuirass!)
     m.add_lofted_shell(44, 24, B_THORAX, MAT_TITANIUM_DARK, true, true, |th, v| {
-        let y = 0.014 + v * 0.232;
+        // Top at y 0.219, under the collar plate: at 0.246 its dark cap rose above the cuirass
+        // rim (0.222 at the sternal notch) and read as a chunky black ring around the neck.
+        let y = 0.014 + v * 0.205;
         let taper = smoothstep(0.0, 0.72, v);
         let neck_in = smoothstep(0.76, 1.0, v);
-        let w = 0.092 + 0.056 * taper - 0.084 * neck_in;
+        // Narrows along the trapezius slope from v = 0.66 so it stays >= 6 mm inside the cuirass
+        // (it used to poke out up to 12 mm beside the clavicle plates as jagged dark patches).
+        let w = 0.092 + 0.056 * taper - 0.098 * smoothstep(0.66, 1.0, v);
         let d = 0.060 + 0.024 * taper - 0.034 * neck_in;
         (Vec3::new(th.sin() * w, y, th.cos() * d + 0.004), 0.46 + 0.16 * v, 0.20)
     });
@@ -994,9 +1032,13 @@ fn build_thorax(m: &mut Mesh) {
     m.recompute_normals_range(c_start, c_i);
     m.ensure_radial_outward(c_start, c_i, Vec3::new(0.0, 0.128, 0.0));
 
-    // 3. Recessed concentric machined neck collar ring sitting flush inside trapezius slope
-    m.add_ring_axis(Vec3::new(0.0, 0.228, -0.008), Vec3::Y, 0.044, 0.058, 0.014, 48, MAT_PORCELAIN, 0.92, B_THORAX, 0.14);
-    m.add_ring_axis(Vec3::new(0.0, 0.233, -0.008), Vec3::Y, 0.040, 0.047, 0.013, 48, MAT_TITANIUM_DARK, 0.48, B_THORAX, 0.40);
+    // 3. Porcelain collar plate filling the cuirass neck opening (centre z ~0.010, ~0.058 wide)
+    // and a dark machined ring seated on it around the neck (lathe axis at z = -0.020). Tilted
+    // 8 deg so the plate tucks under the trapezius/back rim (y 0.244) yet meets the sternal notch
+    // (y 0.222); the old flat ring sat 20 mm behind the opening and left dark gaps at the front.
+    let collar_n = Vec3::new(0.0, 0.990, 0.145);
+    m.add_disc_axis(Vec3::new(0.0, 0.2255, 0.010), collar_n, 0.057, 0.012, 0.003, 64, MAT_PORCELAIN, 0.92, B_THORAX, 0.14);
+    m.add_ring_axis(Vec3::new(0.0, 0.2349, -0.020), collar_n, 0.040, 0.047, 0.008, 48, MAT_TITANIUM_DARK, 0.48, B_THORAX, 0.40);
 
     // 4. Whisper-thin vertical sternum telemetry slit (monochrome cool white)
     m.add_capsule(
@@ -1012,20 +1054,10 @@ fn build_thorax(m: &mut Mesh) {
         0.0,
     );
 
-    // 5. Sculpted trapezius/clavicle shoulder fairing & recessed anodized shoulder gimbal
+    // 5. Sculpted trapezius/clavicle shoulder fairing & anodized shoulder ball. (A static
+    // thorax-space gimbal ring used to sit here: above y ~0.205 it cleared the trapezius slope
+    // and showed as jagged dark flaps beside the clavicle plate, and it ignored the shrug.)
     for side in [-1.0f32, 1.0] {
-        m.add_ring_axis(
-            Vec3::new(side * 0.132, 0.184, -0.004),
-            Vec3::new(side, 0.0, 0.0),
-            0.032,
-            0.042,
-            0.020,
-            40,
-            MAT_TITANIUM_DARK,
-            0.44,
-            B_THORAX,
-            0.35,
-        );
         let clav_b = if side < 0.0 { B_CLAV_L } else { B_CLAV_R };
         // Contoured flattened porcelain acromion/clavicle armor plate hugging shoulder line
         m.add_lofted_shell(24, 16, clav_b, MAT_PORCELAIN, true, true, |th, v| {
@@ -1309,24 +1341,82 @@ fn build_arms(m: &mut Mesh) {
             0.30,
         );
 
-        // Sculpted hand palm + dorsal ceramic plate + 5 articulated 2-segment fingers
-        m.add_ellipsoid(Vec3::new(0.0, -0.042, 0.0), Vec3::new(0.013, 0.044, 0.035), 24, 14, MAT_PORCELAIN, 0.94, b_ha, 0.14);
-        m.add_ellipsoid(Vec3::new(-side * 0.006, -0.044, 0.0), Vec3::new(0.010, 0.033, 0.026), 18, 12, MAT_TITANIUM_DARK, 0.54, b_ha, 0.28);
+        build_hand(m, side, b_ha, b_fg);
+    }
+}
 
-        let finger_specs: [(f32, f32, f32); 5] = [
-            (0.0070, 0.028, 0.024),
-            (0.0060, 0.036, 0.030),
-            (0.0062, 0.040, 0.033),
-            (0.0058, 0.037, 0.030),
-            (0.0050, 0.030, 0.024),
-        ];
-        for (fi, &(r, l1, l2)) in finger_specs.iter().enumerate() {
-            let b_prox = b_fg + (fi * 2) as u32;
-            let b_dist = b_fg + (fi * 2 + 1) as u32;
-            m.add_ellipsoid(Vec3::ZERO, Vec3::new(r * 1.12, r * 1.12, r * 1.12), 10, 8, MAT_TITANIUM_DARK, 0.48, b_prox, 0.32);
-            m.add_capsule(Vec3::new(0.0, -r * 0.5, 0.0), Vec3::new(0.0, -l1, 0.0), r * 0.94, r * 0.82, 10, 6, MAT_PORCELAIN, 0.92, b_prox, 0.10);
-            m.add_ellipsoid(Vec3::ZERO, Vec3::new(r, r, r), 10, 8, MAT_TITANIUM_DARK, 0.48, b_dist, 0.32);
-            m.add_capsule(Vec3::new(0.0, -r * 0.4, 0.0), Vec3::new(0.0, -l2, 0.0), r * 0.80, r * 0.60, 10, 6, MAT_PORCELAIN, 0.90, b_dist, 0.12);
+/// Superellipse coordinate `sign(t) |t|^(2/n)`: n = 2 is round, larger n squares the section off.
+#[inline]
+fn sexp(t: f32, n: f32) -> f32 {
+    t.signum() * t.abs().powf(2.0 / n)
+}
+
+/// Rounded-square porcelain phalanx shell running down local -y from `y0` to `y1` with domed
+/// ends (`tip` fully rounds the far end), tapering from radius `r0` to `r1`. The palm face
+/// (-side x) is flatter than the back of the finger.
+fn add_phalanx(m: &mut Mesh, bone: u32, side: f32, y0: f32, y1: f32, r0: f32, r1: f32, tip: bool) {
+    let len = y0 - y1;
+    // Shallow end domes keep each segment a machined tube rather than a pill.
+    let cap0 = 0.38 * r0;
+    let cap1 = if tip { (0.95 * r1).min(0.4 * len) } else { 0.38 * r1 };
+    m.add_lofted_shell(20, 16, bone, MAT_PORCELAIN, false, false, |th, v| {
+        // v: 0..0.25 knuckle-end dome, 0.25..0.75 straight run, 0.75..1 far-end dome.
+        let (y, k) = if v < 0.25 {
+            let a = v * 4.0 * FRAC_PI_2;
+            (y0 - cap0 * (1.0 - a.cos()), a.sin())
+        } else if v > 0.75 {
+            let a = (1.0 - v) * 4.0 * FRAC_PI_2;
+            (y1 + cap1 * (1.0 - a.cos()), a.sin())
+        } else {
+            (y0 - cap0 + (y1 + cap1 - y0 + cap0) * (v - 0.25) * 2.0, 1.0)
+        };
+        let r = (r0 + (r1 - r0) * clamp((y0 - y) / len, 0.0, 1.0)) * k;
+        let (s, c) = th.sin_cos();
+        let x = r * sexp(s, 3.0) * if s >= 0.0 { 1.0 } else { 0.84 };
+        (Vec3::new(side * x, y, r * sexp(c, 3.0)), 0.78 + 0.16 * k, 0.0)
+    });
+}
+
+/// Articulated porcelain hand after image-2/3: a dark metacarpal frame sandwiched between a
+/// domed back-of-hand plate and a palm plate, a thenar pad on the thumb, and 15 rounded-square
+/// phalanx shells hinged on dark knuckle barrels (bones from `FINGERS`, 3 per finger).
+fn build_hand(m: &mut Mesh, side: f32, b_ha: u32, b_fg: u32) {
+    // Metacarpal section at height v (0 wrist .. 1 knuckles). th = 0 is the thumb edge (+z),
+    // PI/2 the back of the hand, PI the little-finger edge, 3PI/2 the palm. `grow` offsets it.
+    let palm = |th: f32, v: f32, grow: f32| -> Vec3 {
+        let (s, c) = th.sin_cos();
+        let half_w = 0.0245 + 0.0125 * smoothstep(0.0, 0.55, v) + grow;
+        let half_t = (if s >= 0.0 { 0.0125 - 0.0020 * v } else { 0.0108 - 0.0010 * v }) + grow;
+        let z = half_w * sexp(c, 2.8);
+        let y = -0.008 + v * (knuckle_y(z) + 0.012);
+        Vec3::new(side * half_t * sexp(s, 2.8), y, z)
+    };
+    // Matte frame: metallic titanium mirrors the white studio and reads as chrome at this size.
+    m.add_lofted_shell(32, 18, b_ha, MAT_GRAPHITE_MATTE, true, true, |th, v| (palm(th, v, -0.0012), 0.52, 0.25));
+    // Plates float 1.6 mm proud of the frame; their bevel skirts leave crisp dark joinery along
+    // both edges of the hand. Mirroring x reverses the patch winding, so flip u on the right hand.
+    let flip = |u: f32| if side > 0.0 { 1.0 - u } else { u };
+    m.add_beveled_shell_patch(16, 14, 0.0028, b_ha, MAT_PORCELAIN, |u, v| {
+        (palm(PI * (0.07 + 0.86 * flip(u)), 0.03 + 0.92 * v, 0.0016), 0.95, 0.0)
+    });
+    m.add_beveled_shell_patch(16, 12, 0.0026, b_ha, MAT_PORCELAIN, |u, v| {
+        (palm(PI * (1.08 + 0.84 * flip(u)), 0.08 + 0.82 * v, 0.0016), 0.88, 0.0)
+    });
+
+    for (fi, f) in FINGERS.iter().enumerate() {
+        let b0 = b_fg + 3 * fi as u32;
+        // Joint radii: knuckle, PIP, DIP, fingertip.
+        let r = [f.r, f.r * 0.92, f.r * 0.85, f.r * 0.76];
+        for k in 0..3 {
+            let bone = b0 + k as u32;
+            // Matte black hinge barrel on the flexion axis (local z): the dark joint line between shells.
+            m.add_disc_axis(Vec3::ZERO, Vec3::Z, r[k] * 0.84, r[k] * 1.9, r[k] * 0.2, 18, MAT_GRAPHITE_MATTE, 0.40, bone, 0.0);
+            let y1 = if k == 2 { -f.len[k] } else { -(f.len[k] - r[k + 1] * 0.24) };
+            add_phalanx(m, bone, side, -r[k] * 0.24, y1, r[k], r[k + 1], k == 2);
+        }
+        if fi == 0 {
+            // Thenar pad: porcelain volume over the thumb metacarpal, biased toward the palm.
+            m.add_ellipsoid(Vec3::new(-side * 0.003, -0.016, 0.0), Vec3::new(0.0108, 0.019, 0.0112), 22, 14, MAT_PORCELAIN, 0.92, b0, 0.0);
         }
     }
 }
@@ -1438,16 +1528,16 @@ fn build_legs(m: &mut Mesh) {
             )
         });
 
-        // Refined ankle rotary gimbal + brushed aluminum concentric caps
+        // Refined ankle rotary gimbal + flush brushed aluminum bearing caps (inside the foot width)
         let ankle_y = -SHIN_LEN;
         m.add_disc_axis(Vec3::new(0.0, ankle_y, 0.0), Vec3::X, 0.029, 0.064, 0.006, 32, MAT_TITANIUM_DARK, 0.54, b_sh, 0.30);
         for s2 in [-1.0f32, 1.0] {
             m.add_ring_axis(
-                Vec3::new(s2 * 0.033, ankle_y, 0.0),
+                Vec3::new(s2 * 0.0335, ankle_y, 0.0),
                 Vec3::new(s2, 0.0, 0.0),
-                0.015,
-                0.025,
-                0.007,
+                0.010,
+                0.0175,
+                0.004,
                 28,
                 MAT_CHROME_SATIN,
                 0.90,
@@ -1456,62 +1546,74 @@ fn build_legs(m: &mut Mesh) {
             );
         }
 
-        // Sleek elongated athletic two-part foot (flush on Y=0.0!)
-        m.add_ellipsoid(
-            Vec3::new(0.0, -ANKLE_Y + 0.030, -0.018),
-            Vec3::new(0.037, 0.029, 0.056),
-            26,
-            16,
-            MAT_PORCELAIN,
-            0.92,
-            b_ft,
-            0.14,
-        );
-        m.add_ellipsoid(
-            Vec3::new(0.0, -ANKLE_Y + 0.021, 0.054),
-            Vec3::new(0.036, 0.019, 0.044),
-            22,
-            12,
-            MAT_TITANIUM_DARK,
-            0.52,
-            b_ft,
-            0.30,
-        );
-        m.add_ellipsoid(
-            Vec3::new(0.0, -ANKLE_Y + 0.022, 0.122),
-            Vec3::new(0.042, 0.022, 0.078),
-            28,
-            16,
-            MAT_PORCELAIN,
-            0.94,
-            b_ft,
-            0.12,
-        );
-        // Flat matte obsidian traction sole pads flush with floor Y=0
-        m.add_disc_axis(
-            Vec3::new(0.0, -ANKLE_Y + 0.004, 0.044),
-            Vec3::Y,
-            0.036,
-            0.008,
-            0.002,
-            24,
-            MAT_GRAPHITE_MATTE,
-            0.28,
-            b_ft,
-            0.50,
-        );
-        m.add_disc_axis(
-            Vec3::new(0.0, -ANKLE_Y + 0.004, 0.136),
-            Vec3::Y,
-            0.035,
-            0.008,
-            0.002,
-            24,
-            MAT_GRAPHITE_MATTE,
-            0.28,
-            b_ft,
-            0.50,
-        );
+        build_foot(m, b_ft, if side < 0.0 { B_TOE_L } else { B_TOE_R });
+    }
+}
+
+/// Closed shell swept along +z through D-shaped sections (flatter underside, rounded crown).
+/// `sec(z)` gives (half_width, base_y, crown_y). Both ends close in quarter-round domes
+/// `end0` / `end1` long. Points are emitted relative to `origin` (the bone pivot).
+fn add_sweep_z(
+    m: &mut Mesh,
+    bone: u32,
+    mat: f32,
+    ao: f32,
+    origin: Vec3,
+    (z0, z1): (f32, f32),
+    (end0, end1): (f32, f32),
+    sec: impl Fn(f32) -> (f32, f32, f32),
+) {
+    m.add_lofted_shell(40, 36, bone, mat, false, false, |th, v| {
+        // v: 0..0.2 back dome, 0.2..0.8 body, 0.8..1 front dome.
+        let (z, k) = if v < 0.2 {
+            let a = v * 5.0 * FRAC_PI_2;
+            (z0 + end0 * (1.0 - a.cos()), a.sin())
+        } else if v > 0.8 {
+            let a = (1.0 - v) * 5.0 * FRAC_PI_2;
+            (z1 - end1 * (1.0 - a.cos()), a.sin())
+        } else {
+            (z0 + end0 + (z1 - end1 - z0 - end0) * (v - 0.2) / 0.6, 1.0)
+        };
+        let (w, yb, yt) = sec(clamp(z, z0 + end0, z1 - end1));
+        // Domes close onto a point low on the section: heel and toe read as rounded, grounded ends.
+        let yp = yb + 0.35 * (yt - yb);
+        let (yb, yt) = (yp + (yb - yp) * k.sqrt(), yp + (yt - yp) * k);
+        let (s, c) = th.sin_cos();
+        let n = if c < 0.0 { 3.4 } else { 2.3 };
+        let y = 0.5 * (yb + yt) + 0.5 * (yt - yb) * sexp(c, n);
+        (Vec3::new(w * k * sexp(s, n), y, z).sub(origin), ao, 0.0)
+    });
+}
+
+/// Porcelain sabaton after image-2/3: heel-and-instep shell on the foot bone, a separate toe cap
+/// on the toe bone (hinged at `TOE_HINGE`), dark soles with a slight welt under both, and a dark
+/// hinge barrel with satin bearing caps in the split between them.
+fn build_foot(m: &mut Mesh, b_ft: u32, b_toe: u32) {
+    let floor = -ANKLE_Y;
+    let rear_w = |z: f32| 0.031 + 0.0115 * smoothstep(-0.040, 0.085, z);
+    // Crown: heel counter, rising over the ankle, then sloping down the instep to the split.
+    let rear_top = |z: f32| -0.022 - 0.006 * smoothstep(0.0, 0.09, z) + 0.018 * gauss(z, -0.002, 0.032);
+    let toe_w = |z: f32| 0.042 - 0.004 * smoothstep(0.10, 0.17, z);
+    // Toe spring: the tip of the cap and its sole curl 4 mm up off the floor.
+    let toe_lift = |z: f32| 0.004 * smoothstep(0.13, 0.19, z);
+    let toe_top = |z: f32| -0.0285 - 0.012 * smoothstep(0.11, 0.18, z);
+
+    add_sweep_z(m, b_ft, MAT_PORCELAIN, 0.94, Vec3::ZERO, (-0.072, 0.0935), (0.034, 0.004), |z| {
+        (rear_w(z), floor + 0.005, rear_top(z))
+    });
+    add_sweep_z(m, b_toe, MAT_PORCELAIN, 0.94, TOE_HINGE, (0.0985, 0.194), (0.004, 0.042), |z| {
+        (toe_w(z), floor + 0.005 + toe_lift(z), toe_top(z))
+    });
+    add_sweep_z(m, b_ft, MAT_GRAPHITE_MATTE, 0.60, Vec3::ZERO, (-0.0735, 0.0925), (0.035, 0.004), |z| {
+        (rear_w(z) + 0.0012, floor + 0.0005, floor + 0.0075)
+    });
+    add_sweep_z(m, b_toe, MAT_GRAPHITE_MATTE, 0.60, TOE_HINGE, (0.0995, 0.1955), (0.004, 0.043), |z| {
+        (toe_w(z) + 0.0012, floor + 0.0005 + toe_lift(z), floor + 0.0075 + toe_lift(z))
+    });
+    m.add_disc_axis(TOE_HINGE, Vec3::X, 0.0068, 0.082, 0.0012, 24, MAT_TITANIUM_DARK, 0.50, b_ft, 0.30);
+    for s2 in [-1.0f32, 1.0] {
+        let cap = TOE_HINGE.add(Vec3::new(s2 * 0.0415, 0.0, 0.0));
+        m.add_disc_axis(cap, Vec3::X, 0.0050, 0.0020, 0.0005, 16, MAT_CHROME_SATIN, 0.90, b_ft, 0.10);
     }
 }
 

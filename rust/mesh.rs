@@ -276,7 +276,8 @@ impl Mesh {
             }
             for i in 0..segs {
                 let a = base + (i * 2) as u32;
-                self.quad(a, a + 2, a + 3, a + 1);
+                // CCW seen from outside (normal = d/dh x d/dtheta); the reverse order was culled.
+                self.quad(a, a + 1, a + 3, a + 2);
             }
         }
     }
@@ -329,7 +330,8 @@ impl Mesh {
             }
             for i in 0..segs {
                 let a = base + (i * 2) as u32;
-                self.quad(a, a + 2, a + 3, a + 1);
+                // CCW seen from outside (normal = d/dh x d/dtheta); the reverse order was culled.
+                self.quad(a, a + 1, a + 3, a + 2);
             }
         }
     }
@@ -480,7 +482,8 @@ impl Mesh {
                 let bb = aa + 1;
                 let cc = aa + cols as u32 + 1;
                 let dd = aa + cols as u32;
-                self.quad(aa, bb, cc, dd);
+                // (right, tangent, fwd) is right-handed, so d/dt x d/dangle points outward.
+                self.quad(aa, dd, cc, bb);
             }
         }
         self.recompute_normals_range(base, i_start);
@@ -559,41 +562,32 @@ impl Mesh {
                 self.quad(a, b, c, d);
             }
         }
-        if cap_bottom {
-            let mut cy = 0.0;
-            let mut cz = 0.0;
+        // Cap fans sit at the end ring's own centroid (shells lofted along x or placed off-axis
+        // used to fan back to x = 0) and wind like the walls, so the final outward flip keeps
+        // them visible (they used to come out reversed and were culled: see-through ends).
+        let ring_centroid = |this: &Self, row: u32| {
+            let mut c = Vec3::ZERO;
             for i in 0..seg_u {
-                let o = (base + i as u32) as usize * STRIDE_F32;
-                cy += self.verts[o + 1];
-                cz += self.verts[o + 2];
+                let o = (row + i as u32) as usize * STRIDE_F32;
+                c = c.add(Vec3::new(this.verts[o], this.verts[o + 1], this.verts[o + 2]));
             }
-            let c_idx = self.push_vert(
-                Vec3::new(0.0, cy / seg_u as f32, cz / seg_u as f32),
-                Vec3::new(0.0, -1.0, 0.0),
-                0.5, 0.0, mat, 0.55, bone, 0.4,
-            );
+            c.scale(1.0 / seg_u as f32)
+        };
+        if cap_bottom {
+            let c = ring_centroid(self, base);
+            let c_idx = self.push_vert(c, Vec3::new(0.0, -1.0, 0.0), 0.5, 0.0, mat, 0.55, bone, 0.4);
             for i in 0..seg_u {
                 let a = base + i as u32;
-                self.tri(c_idx, a, a + 1);
+                self.tri(c_idx, a + 1, a);
             }
         }
         if cap_top {
             let row = base + (seg_v * cols) as u32;
-            let mut cy = 0.0;
-            let mut cz = 0.0;
-            for i in 0..seg_u {
-                let o = (row + i as u32) as usize * STRIDE_F32;
-                cy += self.verts[o + 1];
-                cz += self.verts[o + 2];
-            }
-            let c_idx = self.push_vert(
-                Vec3::new(0.0, cy / seg_u as f32, cz / seg_u as f32),
-                Vec3::new(0.0, 1.0, 0.0),
-                0.5, 1.0, mat, 0.9, bone, 0.25,
-            );
+            let c = ring_centroid(self, row);
+            let c_idx = self.push_vert(c, Vec3::new(0.0, 1.0, 0.0), 0.5, 1.0, mat, 0.9, bone, 0.25);
             for i in 0..seg_u {
                 let a = row + i as u32;
-                self.tri(c_idx, a + 1, a);
+                self.tri(c_idx, a, a + 1);
             }
         }
         self.recompute_normals_range(base, i_start);
@@ -659,12 +653,15 @@ impl Mesh {
                 let p_out = Vec3::new(this.verts[o], this.verts[o + 1], this.verts[o + 2]);
                 let (p_in, n_out) = inner_pts[k];
                 this.push_vert(p_out, n_out, 0.0, 0.0, mat, 0.72, bone, 0.55);
-                this.push_vert(p_in, n_out.scale(-0.5), 0.0, 1.0, MAT_TITANIUM_DARK, 0.25, bone, 0.9);
+                this.push_vert(p_in, n_out, 0.0, 1.0, MAT_TITANIUM_DARK, 0.25, bone, 0.9);
             }
+            let rim_i = this.indices.len();
             for i in 0..idx_list.len().saturating_sub(1) {
                 let a = rim_start + (i * 2) as u32;
                 this.quad(a, a + 1, a + 3, a + 2);
             }
+            // Skirt faces outward from the plate edge; opposite +-n per row would interpolate to zero.
+            this.recompute_normals_range(rim_start, rim_i);
         };
 
         // Four perimeter skirts
@@ -672,5 +669,77 @@ impl Mesh {
         rim(self, (0..rows).map(|j| j * cols + seg_u).collect());
         rim(self, (0..cols).rev().map(|i| seg_v * cols + i).collect());
         rim(self, (0..rows).rev().map(|j| j * cols).collect());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (triangles whose CCW winding disagrees with their vertex normals, triangle count, signed
+    /// volume seen from `o`). Back-face culling keeps CCW faces only, so either a disagreement or
+    /// a negative volume means the primitive renders inside out (only its far inner walls show).
+    fn winding(m: &Mesh, o: Vec3) -> (usize, usize, f32) {
+        let f = |i: u32, k: usize| {
+            let b = i as usize * STRIDE_F32 + k;
+            Vec3::new(m.verts[b], m.verts[b + 1], m.verts[b + 2])
+        };
+        let (mut bad, mut total, mut vol) = (0, 0, 0.0);
+        for t in m.indices.chunks_exact(3) {
+            let (a, b, c) = (f(t[0], 0).sub(o), f(t[1], 0).sub(o), f(t[2], 0).sub(o));
+            vol += a.dot(b.cross(c)) / 6.0;
+            let w = b.sub(a).cross(c.sub(a));
+            if w.len() < 1e-12 {
+                continue; // degenerate pole triangle
+            }
+            total += 1;
+            if w.dot(f(t[0], 3).add(f(t[1], 3)).add(f(t[2], 3))) < 0.0 {
+                bad += 1;
+            }
+        }
+        (bad, total, vol)
+    }
+
+    #[test]
+    fn primitive_winding_faces_outward() {
+        let c = Vec3::new(0.1, 0.2, 0.3);
+        let mid = c.add(Vec3::new(0.0, 0.05, 0.0)); // on the axis of the open lathe and tube
+        let builders: [(&str, Vec3, fn(&mut Mesh, Vec3)); 7] = [
+            ("disc", c, |m, c| m.add_disc_axis(c, Vec3::new(0.3, 1.0, 0.2), 0.05, 0.02, 0.004, 24, 0.0, 1.0, 0, 0.0)),
+            ("ring", c, |m, c| m.add_ring_axis(c, Vec3::X, 0.03, 0.05, 0.02, 24, 0.0, 1.0, 0, 0.0)),
+            ("ellipsoid", c, |m, c| m.add_ellipsoid(c, Vec3::new(0.02, 0.03, 0.04), 16, 12, 0.0, 1.0, 0, 0.0)),
+            ("capsule", c, |m, c| m.add_capsule(c, c.add(Vec3::new(0.0, -0.1, 0.02)), 0.02, 0.015, 16, 12, 0.0, 1.0, 0, 0.0)),
+            ("lathe", mid, |m, c| m.add_lathe(c, 16, 8, 0, 0.0, |t| (0.03 + 0.01 * t, t * 0.1, 1.0, 0.0))),
+            ("rod", c, |m, _| m.add_unit_rod(16, 0.0, 1.0, 0, true)),
+            ("tube", mid, |m, c| {
+                let p = |k: f32| c.add(Vec3::new(0.0, 0.1 * k, 0.0));
+                m.add_bezier_tube(p(0.0), p(1.0 / 3.0), p(2.0 / 3.0), p(1.0), 0.01, 0.0, 0.0, 8, 12, 0.0, 1.0, 0)
+            }),
+        ];
+        let mut report = Vec::new();
+        for (name, o, build) in builders {
+            let mut m = Mesh::default();
+            build(&mut m, c);
+            let (bad, total, vol) = winding(&m, o);
+            if total == 0 || bad > 0 || vol <= 0.0 {
+                report.push(format!("{name}: {bad} of {total} triangles disagree with normals, volume {vol:e}"));
+            }
+        }
+        assert!(report.is_empty(), "{}", report.join("; "));
+    }
+
+    #[test]
+    fn capped_lofted_shell_is_closed_and_outward() {
+        // Elliptic tube (semi-axes 10 x 20 mm, 100 mm long) lofted along +x and -x, off the y axis
+        // like the clavicle plates. Reversed caps would subtract their cones: about a third of V.
+        let exact = std::f32::consts::PI * 0.01 * 0.02 * 0.1 * (24.0 / std::f32::consts::TAU) * (std::f32::consts::TAU / 24.0).sin();
+        for dir in [1.0f32, -1.0] {
+            let mut m = Mesh::default();
+            m.add_lofted_shell(24, 16, 0, 0.0, true, true, |th, v| {
+                (Vec3::new(0.05 + dir * 0.1 * v, 0.2 + 0.01 * th.sin(), 0.02 * th.cos()), 1.0, 0.0)
+            });
+            let (bad, _, vol) = winding(&m, Vec3::new(0.05 + dir * 0.05, 0.2, 0.0));
+            assert!(bad == 0 && (vol - exact).abs() < 0.01 * exact, "dir {dir}: volume {vol:e}, expected {exact:e}");
+        }
     }
 }

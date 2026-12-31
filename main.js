@@ -1,13 +1,13 @@
-import { HumanoidRenderer, projectPoint } from "./renderer.js";
+import { BONE_COUNT, HumanoidRenderer, projectPoint } from "./renderer.js";
 
 const SPECS = [
   {
     index: "01",
     title: "Architecture",
-    body: "Sixty-four rigid bone frames carry sculpted porcelain-ceramic plates directly over an anodized titanium endoskeleton. Zero skinning stretch preserves machined bevels and hairline seams at every angle.",
+    body: "Seventy-six rigid bone frames carry sculpted porcelain-ceramic plates directly over an anodized titanium endoskeleton. Zero skinning stretch preserves machined bevels and hairline seams at every angle.",
     metrics: [
-      ["Rig Hierarchy", "64 Rigid Bones"],
-      ["Hand Articulation", "5 Fingers x 2 Phalanges"],
+      ["Rig Hierarchy", "76 Rigid Bones"],
+      ["Hand Articulation", "5 Fingers x 3 Phalanges"],
       ["Shell Material", "Clearcoat Ceramic"],
       ["Build Runtime", "Zero-Dependency Rust"],
     ],
@@ -26,7 +26,7 @@ const SPECS = [
   {
     index: "03",
     title: "Kinematics",
-    body: "Dual front cervical pistons and waist oblique dampers extend live between exact world-space anchor points every frame. Analytical two-bone leg inverse kinematics keeps both feet planted across weight shifts.",
+    body: "Dual front cervical pistons and waist oblique dampers extend live between exact world-space anchor points every frame. Analytical two-bone leg inverse kinematics keeps both toe caps planted while the free heel peels up through each weight shift.",
     metrics: [
       ["Cervical Chain", "C1 - C7 Distributed"],
       ["Active Pistons", "4 Neck / 4 Waist"],
@@ -42,7 +42,7 @@ const SPECS = [
       ["Core Binary", "Rust -> wasm32"],
       ["External Crates", "None"],
       ["Memory Transfer", "Zero-Copy Float32"],
-      ["Bone Buffer", "4 KB Uniform Palette"],
+      ["Bone Buffer", "4.75 KB Uniform Block"],
     ],
   },
   {
@@ -99,6 +99,9 @@ async function boot() {
   if (!wasmRes.ok) throw new Error(`Failed to fetch humanoid.wasm (${wasmRes.status})`);
   const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
   const ex = instance.exports;
+  if (ex.engine_bone_count() !== BONE_COUNT) {
+    throw new Error(`pkg/humanoid.wasm has ${ex.engine_bone_count()} bones, renderer expects ${BONE_COUNT}: rebuild with build.ps1`);
+  }
   const eng = ex.engine_create();
 
   const memBuf = () => ex.memory.buffer;

@@ -8,6 +8,12 @@
 
 const MAT4_TMP = new Float32Array(16);
 
+// Must equal MAX_BONES in rust/anatomy.rs. The palette lives in a std140 uniform block: 76 mat4
+// would need 304 default-block vectors, past the WebGL2 minimum of 256 that some GPUs stop at.
+export const BONE_COUNT = 76;
+const BONES_BLOCK = `layout(std140) uniform Bones { mat4 uBones[${BONE_COUNT}]; };`;
+const BONE_MAX = `${BONE_COUNT - 1}.0`;
+
 export function mat4Perspective(out, fovY, aspect, near, far) {
   const f = 1.0 / Math.tan(fovY * 0.5);
   out.fill(0);
@@ -83,10 +89,10 @@ layout(location = 0) in vec3 aPos;
 layout(location = 3) in float aMat;
 layout(location = 5) in float aBone;
 uniform mat4 uLightVP;
-uniform mat4 uBones[64];
+${BONES_BLOCK}
 out float vMat;
 void main() {
-  int b = int(clamp(aBone + 0.5, 0.0, 63.0));
+  int b = int(clamp(aBone + 0.5, 0.0, ${BONE_MAX}));
   vec4 wp = uBones[b] * vec4(aPos, 1.0);
   vMat = aMat;
   if (aMat > 7.5) {
@@ -155,7 +161,7 @@ layout(location = 6) in float aSeam;
 
 uniform mat4 uVP;
 uniform mat4 uLightVP;
-uniform mat4 uBones[64];
+${BONES_BLOCK}
 uniform float uMirror; // 1.0 = normal, -1.0 = planar floor reflection
 
 out vec3 vWorldPos;
@@ -169,7 +175,7 @@ out float vBone;
 out vec4 vLightPos;
 
 void main() {
-  int b = int(clamp(aBone + 0.5, 0.0, 63.0));
+  int b = int(clamp(aBone + 0.5, 0.0, ${BONE_MAX}));
   mat4 M = uBones[b];
   vec4 wp = M * vec4(aPos, 1.0);
   // Inverse-transpose approximated cleanly via normalized 3x3 for mostly rigid bones
@@ -317,7 +323,7 @@ float panelLine(float d, float halfW, float aa) {
 
 // Analytical porcelain armor joinery matching the reference studies at infinite resolution.
 float evalPanelSeam(vec3 p, float boneF, float aa) {
-  int b = int(clamp(boneF + 0.5, 0.0, 63.0));
+  int b = int(clamp(boneF + 0.5, 0.0, ${BONE_MAX}));
   float ax = abs(p.x);
   float s = 0.0;
 
@@ -388,6 +394,13 @@ float evalPanelSeam(vec3 p, float boneF, float aa) {
     if (p.z < -0.018) {
       s = max(s, panelLine(ax, 0.00052, aa) * smoothstep(-0.05, -0.08, p.y) * smoothstep(-0.35, -0.32, p.y));
     }
+  } else if (b == 29 || b == 32) {
+    // Foot (origin at the ankle, floor at y = -0.072): midsole line + instep tongue split
+    s = max(s, panelLine(p.y + 0.058, 0.00055, aa));
+    s = max(s, panelLine(ax - 0.017, 0.00050, aa) * smoothstep(0.012, 0.030, p.z) * smoothstep(-0.052, -0.044, p.y));
+  } else if (b == 74 || b == 75) {
+    // Toe cap (origin at the toe hinge, 12 mm above the floor): midsole line continues
+    s = max(s, panelLine(p.y - 0.002, 0.00055, aa));
   }
   return clamp(s, 0.0, 1.0);
 }
@@ -758,8 +771,15 @@ export class HumanoidRenderer {
     // Uniform locations
     this.uShadow = {
       lightVP: gl.getUniformLocation(this.shadowProg, "uLightVP"),
-      bones: gl.getUniformLocation(this.shadowProg, "uBones"),
     };
+    // One bone UBO on binding point 0, shared by the shadow and PBR passes.
+    this.boneUbo = gl.createBuffer();
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.boneUbo);
+    gl.bufferData(gl.UNIFORM_BUFFER, BONE_COUNT * 64, gl.DYNAMIC_DRAW);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.boneUbo);
+    for (const p of [this.shadowProg, this.pbrProg]) {
+      gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, "Bones"), 0);
+    }
     this.uSky = {
       res: gl.getUniformLocation(this.skyProg, "uResolution"),
       camPos: gl.getUniformLocation(this.skyProg, "uCamPos"),
@@ -768,7 +788,6 @@ export class HumanoidRenderer {
     this.uPbr = {
       vp: gl.getUniformLocation(this.pbrProg, "uVP"),
       lightVP: gl.getUniformLocation(this.pbrProg, "uLightVP"),
-      bones: gl.getUniformLocation(this.pbrProg, "uBones"),
       mirror: gl.getUniformLocation(this.pbrProg, "uMirror"),
       camPos: gl.getUniformLocation(this.pbrProg, "uCamPos"),
       time: gl.getUniformLocation(this.pbrProg, "uTime"),
@@ -895,6 +914,8 @@ export class HumanoidRenderer {
     mat4Perspective(this.proj, fovDeg * Math.PI / 180, aspect, 0.08, 40.0);
     mat4LookAt(this.view, camPos, camTarget, [0, 1, 0]);
     mat4Mul(this.vp, this.proj, this.view);
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.boneUbo);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, bones);
 
     // 1. Shadow depth pass
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
@@ -905,7 +926,6 @@ export class HumanoidRenderer {
     gl.cullFace(gl.BACK);
     gl.useProgram(this.shadowProg);
     gl.uniformMatrix4fv(this.uShadow.lightVP, false, this.lightVP);
-    gl.uniformMatrix4fv(this.uShadow.bones, false, bones);
     gl.bindVertexArray(this.vao);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
 
@@ -928,7 +948,6 @@ export class HumanoidRenderer {
     gl.useProgram(this.pbrProg);
     gl.uniformMatrix4fv(this.uPbr.vp, false, this.vp);
     gl.uniformMatrix4fv(this.uPbr.lightVP, false, this.lightVP);
-    gl.uniformMatrix4fv(this.uPbr.bones, false, bones);
     gl.uniform3fv(this.uPbr.camPos, camPos);
     gl.uniform1f(this.uPbr.time, hud[10]);
     gl.uniform1f(this.uPbr.iris, hud[7]);

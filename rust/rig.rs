@@ -5,8 +5,10 @@
 //!   3. Distributed C1-C7 cervical yaw/pitch/roll + curious head tilt + micro-jaw relax
 //!   4. Live anchor-to-anchor dual hydraulic neck piston extension & rear tendon flex
 //!   5. Delayed thoracic twist, asymmetric clavicle rise, progressive abdominal counter-twist
-//!   6. Poised shoulder/elbow/wrist counter-balance + staggered 5-finger articulation wave
-//!   7. Subtle pelvis weight shift onto near foot with analytical 2-bone leg IK floor lock!
+//!   6. Poised shoulder/elbow/wrist counter-balance + staggered wave through 15 finger joints
+//!      per hand (MCP/PIP/DIP split like a human hand) with a fan-out spread of the fingers
+//!   7. Contrapposto weight shift onto the near foot (weighted hip rises) while the free leg
+//!      relaxes and peels its heel up about the planted toe hinge; 2-bone leg IK follows
 
 use crate::anatomy::*;
 use crate::math::{clamp, two_bone_ik, Mat4, Spring, Vec3};
@@ -27,6 +29,21 @@ pub const MENU_TARGETS: [Vec3; 6] = [
 const ITEM_ROLL: [f32; 6] = [-0.12, 0.06, -0.08, 0.12, -0.06, 0.09];
 const ITEM_IRIS: [f32; 6] = [1.28, 1.04, 0.84, 1.26, 1.06, 0.82];
 const ITEM_ARM_LIFT: [f32; 6] = [0.14, 0.09, 0.04, 0.14, 0.09, 0.04];
+/// Fan-out weight per finger about the palm normal (index and little finger splay most).
+const FINGER_SPREAD: [f32; 5] = [0.0, 1.0, 0.3, -0.45, -1.1];
+/// Flexion split over the three joints of a chain: thumb CMC/MCP/IP, fingers MCP/PIP/DIP.
+const THUMB_SPLIT: [f32; 3] = [0.45, 0.80, 1.0];
+const FINGER_SPLIT: [f32; 3] = [1.0, 1.15, 0.80];
+
+/// Thumb CMC frame: local -y runs down the thumb (forward and toward the palm) and local
+/// -side x is its flexion direction, across the palm toward the little finger.
+fn thumb_base(side: f32, anchor: Vec3) -> Mat4 {
+    let d = Vec3::new(-side * 0.30, -0.85, 0.42).norm();
+    let f0 = Vec3::new(-side * 0.85, 0.0, -0.40);
+    let f = f0.sub(d.scale(f0.dot(d))).norm();
+    let pos = Vec3::new(side * anchor.x, anchor.y, anchor.z);
+    Mat4::from_basis(pos, f.scale(-side), d.scale(-1.0), f.cross(d).scale(side))
+}
 
 pub struct Rig {
     pub bones: [Mat4; MAX_BONES],
@@ -88,6 +105,10 @@ pub struct Rig {
 
     finger_curl_l: [Spring; 5],
     finger_curl_r: [Spring; 5],
+    finger_spread_l: Spring,
+    finger_spread_r: Spring,
+    heel_l: Spring,
+    heel_r: Spring,
 
     ear_outer_angle: f32,
     ear_inner_angle: f32,
@@ -177,6 +198,11 @@ impl Rig {
 
             finger_curl_l: mk_fingers(7.5),
             finger_curl_r: mk_fingers(7.5),
+            finger_spread_l: Spring::new(0.02, 6.0, 0.86),
+            finger_spread_r: Spring::new(0.02, 6.0, 0.86),
+            // Heel lift is the slowest layer: weight settles before the free heel peels up.
+            heel_l: Spring::new(0.0, 4.6, 0.90),
+            heel_r: Spring::new(0.0, 4.6, 0.90),
 
             ear_outer_angle: 0.0,
             ear_inner_angle: 0.0,
@@ -361,7 +387,8 @@ impl Rig {
         let tier = if hovering { (self.hover_index % 3) as f32 } else { 1.0 };
         let p_shift_tgt = if hovering { side_sign * 0.042 } else { breath_slow * 0.008 };
         let p_drop_tgt = if hovering { -0.006 - tier * 0.012 } else { -0.003 * (1.0 - breath) };
-        let p_roll_tgt = if hovering { -side_sign * 0.038 } else { breath_slow * 0.006 };
+        // Contrapposto: the weighted (near) hip rises and the pelvis drops toward the free leg.
+        let p_roll_tgt = if hovering { side_sign * 0.038 } else { breath_slow * 0.006 };
         let pelvis_x = self.pelvis_shift_x.step(p_shift_tgt, dt);
         let pelvis_drop = self.pelvis_drop.step(p_drop_tgt, dt);
         let pelvis_roll = self.pelvis_roll.step(p_roll_tgt, dt);
@@ -397,6 +424,13 @@ impl Rig {
             fc_l[i] = self.finger_curl_l[i].step(l_tgt, dt);
             fc_r[i] = self.finger_curl_r[i].step(r_tgt, dt);
         }
+        // The poised hand opens: fingers fan out as they curl through the wave.
+        let spread_l = self.finger_spread_l.step(if l_near { 0.09 } else { 0.02 + 0.01 * breath }, dt);
+        let spread_r = self.finger_spread_r.step(if r_near { 0.09 } else { 0.02 + 0.01 * breath }, dt);
+
+        // Free (far) leg relaxes: its heel peels up about the toe hinge, more on low items.
+        let heel_l = self.heel_l.step(if r_near { 0.10 + 0.025 * tier } else { 0.0 }, dt);
+        let heel_r = self.heel_r.step(if l_near { 0.10 + 0.025 * tier } else { 0.0 }, dt);
 
         // --- Assemble hierarchical world matrices ---
         let mut b = [Mat4::IDENTITY; MAX_BONES];
@@ -477,9 +511,9 @@ impl Rig {
             .mul(Mat4::rot_x(-self.ear_inner_angle));
 
         // Clavicles + Arms + 5-finger articulated hands
-        for (side, b_cl, clav_lift, b_up, ap, ar, b_fo, el, b_ha, wr, b_fg, fc) in [
-            (-1.0f32, B_CLAV_L, clav_l, B_UPPER_ARM_L, a_lp, a_lr, B_FOREARM_L, el_l, B_HAND_L, wr_l, B_FINGERS_L, fc_l),
-            (1.0f32, B_CLAV_R, clav_r, B_UPPER_ARM_R, a_rp, a_rr, B_FOREARM_R, el_r, B_HAND_R, wr_r, B_FINGERS_R, fc_r),
+        for (side, b_cl, clav_lift, b_up, ap, ar, b_fo, el, b_ha, wr, b_fg, fc, spread) in [
+            (-1.0f32, B_CLAV_L, clav_l, B_UPPER_ARM_L, a_lp, a_lr, B_FOREARM_L, el_l, B_HAND_L, wr_l, B_FINGERS_L, fc_l, spread_l),
+            (1.0f32, B_CLAV_R, clav_r, B_UPPER_ARM_R, a_rp, a_rr, B_FOREARM_R, el_r, B_HAND_R, wr_r, B_FINGERS_R, fc_r, spread_r),
         ] {
             let is_near = (side < 0.0 && l_near) || (side > 0.0 && r_near);
             let scap_yaw = if is_near { side * 0.14 } else if hovering { -side * 0.06 } else { 0.0 };
@@ -504,35 +538,34 @@ impl Rig {
                 .mul(Mat4::euler_yxz(wrist_yaw, wr, -side * 0.10));
             b[b_ha as usize] = ha_m;
 
-            let f_anchors: [(f32, f32, f32, f32); 5] = [
-                (-side * 0.004, -0.044, 0.032, 0.028), // thumb
-                (0.0, -0.082, 0.024, 0.036),           // index
-                (0.0, -0.086, 0.007, 0.040),           // middle
-                (0.0, -0.083, -0.010, 0.037),          // ring
-                (0.0, -0.078, -0.026, 0.030),          // pinky
-            ];
-            for (fi, &(ax, ay, az, l1)) in f_anchors.iter().enumerate() {
-                let curl_ang = side * fc[fi];
-                let thumb_yaw = if fi == 0 { side * 0.55 } else { 0.0 };
-                let prox_m = ha_m
-                    .mul(Mat4::translate(Vec3::new(ax, ay, az)))
-                    .mul(Mat4::rot_y(thumb_yaw))
-                    .mul(Mat4::rot_z(-curl_ang));
-                let dist_m = prox_m
-                    .mul(Mat4::translate(Vec3::new(0.0, -l1, 0.0)))
-                    .mul(Mat4::rot_z(-curl_ang * 1.15));
-                b[(b_fg + (fi * 2) as u32) as usize] = prox_m;
-                b[(b_fg + (fi * 2 + 1) as u32) as usize] = dist_m;
+            // Each chain flexes about its local z, toward the palm (-side x).
+            for (fi, f) in FINGERS.iter().enumerate() {
+                let (mut chain, split) = if fi == 0 {
+                    (ha_m.mul(thumb_base(side, f.anchor)), THUMB_SPLIT)
+                } else {
+                    (ha_m.mul(Mat4::translate(f.anchor)).mul(Mat4::rot_x(-FINGER_SPREAD[fi] * spread)), FINGER_SPLIT)
+                };
+                for k in 0..3 {
+                    if k > 0 {
+                        chain = chain.mul(Mat4::translate(Vec3::new(0.0, -f.len[k - 1], 0.0)));
+                    }
+                    chain = chain.mul(Mat4::rot_z(-side * fc[fi] * split[k]));
+                    b[(b_fg + 3 * fi as u32 + k as u32) as usize] = chain;
+                }
             }
         }
 
-        // --- Grounded legs via analytical 2-bone IK so both feet stay PLANTED on Y = 0.0 ---
-        for (side, b_th, b_sh, b_ft) in [
-            (-1.0f32, B_THIGH_L, B_SHIN_L, B_FOOT_L),
-            (1.0f32, B_THIGH_R, B_SHIN_R, B_FOOT_R),
+        // --- Grounded legs via analytical 2-bone IK: toe caps stay PLANTED on Y = 0.0 ---
+        for (side, b_th, b_sh, b_ft, b_toe, heel) in [
+            (-1.0f32, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_TOE_L, heel_l),
+            (1.0f32, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_TOE_R, heel_r),
         ] {
             let hip_w = pelvis_m.transform_point(Vec3::new(side * HIP_X, HIP_Y_OFF, 0.0));
-            let ankle_target = Vec3::new(side * 0.108, ANKLE_Y, 0.010 * side);
+            // Planted stance with subtle natural toe-out; the heel lift rolls the foot about the toe hinge.
+            let stance = Mat4::translate(Vec3::new(side * 0.108, ANKLE_Y, 0.010 * side)).mul(Mat4::rot_y(side * 0.10));
+            let toe_m = stance.mul(Mat4::translate(TOE_HINGE));
+            let foot_m = toe_m.mul(Mat4::rot_x(heel)).mul(Mat4::translate(TOE_HINGE.scale(-1.0)));
+            let ankle_target = foot_m.transform_point(Vec3::ZERO);
             let pole = Vec3::new(side * 0.06, 0.0, 1.0);
             let (knee_w, foot_ankle_w) = two_bone_ik(hip_w, ankle_target, THIGH_LEN, SHIN_LEN, pole);
 
@@ -549,8 +582,10 @@ impl Rig {
             let sh_fwd = sh_right.cross(sh_up).norm();
             b[b_sh as usize] = Mat4::from_basis(knee_w, sh_right, sh_up, sh_fwd);
 
-            // Feet stay flat and flush on the alabaster floor with subtle natural toe-out
-            b[b_ft as usize] = Mat4::translate(foot_ankle_w).mul(Mat4::rot_y(side * 0.10));
+            // Feet follow the planted target, not the IK clamp: a straight leg can fall ~2 mm short
+            // of the floor, and that gap stays hidden inside the ankle drum instead of under the sole.
+            b[b_ft as usize] = foot_m;
+            b[b_toe as usize] = toe_m;
         }
 
         // --- Live anchor-to-anchor hydraulic neck pistons seated cleanly inside jaw & collar ---
