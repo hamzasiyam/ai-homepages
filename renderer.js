@@ -160,10 +160,12 @@ uniform float uMirror; // 1.0 = normal, -1.0 = planar floor reflection
 
 out vec3 vWorldPos;
 out vec3 vWorldN;
+out vec3 vLocalPos;
 out vec2 vUv;
 out float vMat;
 out float vAo;
 out float vSeam;
+out float vBone;
 out vec4 vLightPos;
 
 void main() {
@@ -180,10 +182,12 @@ void main() {
 
   vWorldPos = wp.xyz;
   vWorldN = wn;
+  vLocalPos = aPos;
   vUv = aUv;
   vMat = aMat;
   vAo = aAo;
   vSeam = aSeam;
+  vBone = aBone;
   vLightPos = uLightVP * wp;
   gl_Position = uVP * wp;
 }`;
@@ -193,10 +197,12 @@ precision highp float;
 
 in vec3 vWorldPos;
 in vec3 vWorldN;
+in vec3 vLocalPos;
 in vec2 vUv;
 in float vMat;
 in float vAo;
 in float vSeam;
+in float vBone;
 in vec4 vLightPos;
 
 uniform vec3 uCamPos;
@@ -239,13 +245,13 @@ vec3 studioEnv(vec3 R, float rough) {
   float sharpness = mix(24.0, 2.0, rough * rough);
 
   // High-contrast monochrome studio chamber with strong dark negative-fill flags
-  vec3 base = mix(vec3(0.11), vec3(0.54), smoothstep(-0.22, 0.50, y));
-  base = mix(base, vec3(0.92), smoothstep(0.46, 0.98, y));
+  vec3 base = mix(vec3(0.09), vec3(0.52), smoothstep(-0.22, 0.50, y));
+  base = mix(base, vec3(0.94), smoothstep(0.46, 0.98, y));
 
-  float neg1 = pow(max(0.0, dot(r, normalize(vec3(-0.90, 0.08, 0.36)))), sharpness * 0.36);
-  float neg2 = pow(max(0.0, dot(r, normalize(vec3(0.88, -0.02, -0.44)))), sharpness * 0.36);
-  float neg3 = pow(max(0.0, dot(r, normalize(vec3(-0.12, -0.14, -0.96)))), sharpness * 0.30);
-  base *= (1.0 - 0.88 * clamp(neg1 + neg2 * 0.92 + neg3 * 0.78, 0.0, 1.0));
+  float neg1 = pow(max(0.0, dot(r, normalize(vec3(-0.90, 0.08, 0.36)))), sharpness * 0.34);
+  float neg2 = pow(max(0.0, dot(r, normalize(vec3(0.88, -0.02, -0.44)))), sharpness * 0.34);
+  float neg3 = pow(max(0.0, dot(r, normalize(vec3(-0.12, -0.14, -0.96)))), sharpness * 0.28);
+  base *= (1.0 - 0.90 * clamp(neg1 + neg2 * 0.92 + neg3 * 0.80, 0.0, 1.0));
 
   // Crisp overhead skylight strip
   float topBox = smoothstep(mix(0.68, 0.08, rough), mix(0.88, 0.56, rough), y);
@@ -301,6 +307,84 @@ float sampleShadow(vec4 lightPos, float NdotL) {
     sum += (proj.z - bias <= d) ? 1.0 : 0.0;
   }
   return sum / 16.0;
+}
+
+// Crisp anti-aliased hairline distance-field panel line helper (uniform derivative safe).
+float panelLine(float d, float halfW, float aa) {
+  float w = max(aa * 0.9, halfW * 0.35);
+  return 1.0 - smoothstep(halfW - w, halfW + w, abs(d));
+}
+
+// Analytical porcelain armor joinery matching the reference studies at infinite resolution.
+float evalPanelSeam(vec3 p, float boneF, float aa) {
+  int b = int(clamp(boneF + 0.5, 0.0, 63.0));
+  float ax = abs(p.x);
+  float s = 0.0;
+
+  if (b == 7) {
+    // Head: clean cranial dome arch, temple/cheek plate, mandibular plate, rear mastoid line
+    float earR = length(vec2(p.y - 0.098, p.z + 0.014));
+    float outEar = smoothstep(0.041, 0.044, earR);
+    float browY = 0.168 - 0.025 * clamp(ax / 0.068, 0.0, 1.05);
+    s = max(s, panelLine(p.y - browY, 0.00050, aa) * smoothstep(-0.048, -0.008, p.z) * outEar);
+    if (p.y > 0.156 && p.z > -0.088 && p.z < 0.068) {
+      s = max(s, panelLine(ax, 0.00046, aa) * smoothstep(0.156, 0.172, p.y));
+    }
+    if (ax > 0.024 && p.z > -0.018 && p.z < 0.056) {
+      float jawY = 0.072 - (p.z - 0.020) * 0.62;
+      s = max(s, panelLine(p.y - jawY, 0.00050, aa) * smoothstep(0.024, 0.032, ax) * smoothstep(0.056, 0.046, p.z) * outEar);
+      float cheekY = 0.098 - (0.050 - p.z) * 0.18;
+      s = max(s, panelLine(p.y - cheekY, 0.00046, aa) * smoothstep(0.034, 0.044, ax) * smoothstep(0.056, 0.046, p.z) * outEar);
+    }
+    if (p.z < -0.022) {
+      float occY = 0.128 + (p.z + 0.022) * 0.34;
+      s = max(s, panelLine(p.y - occY, 0.00050, aa) * smoothstep(-0.022, -0.036, p.z) * outEar);
+      s = max(s, panelLine(ax - 0.030, 0.00046, aa) * smoothstep(0.052, 0.068, p.y) * smoothstep(0.152, 0.136, p.y));
+    }
+  } else if (b == 4) {
+    // Thorax: sternum midline, pectoral lower arc, clavicle collar line, dorsal spine & side split
+    if (p.z > 0.012) {
+      s = max(s, panelLine(ax, 0.00060, aa) * smoothstep(0.02, 0.04, p.y) * smoothstep(0.22, 0.19, p.y));
+      float pecY = 0.088 + 0.022 * clamp(ax / 0.12, 0.0, 1.0);
+      s = max(s, panelLine(p.y - pecY, 0.00060, aa) * smoothstep(0.010, 0.035, p.z));
+      float clavY = 0.190 - 0.020 * (1.0 - clamp(ax / 0.11, 0.0, 1.0));
+      s = max(s, panelLine(p.y - clavY, 0.00060, aa) * smoothstep(0.010, 0.035, p.z));
+    }
+    if (p.z < -0.012) {
+      s = max(s, panelLine(ax, 0.00060, aa) * smoothstep(0.02, 0.04, p.y) * smoothstep(0.22, 0.19, p.y));
+      float scapY = 0.112 + 0.018 * clamp(ax / 0.12, 0.0, 1.0);
+      s = max(s, panelLine(p.y - scapY, 0.00058, aa) * smoothstep(-0.010, -0.035, p.z));
+    }
+    s = max(s, panelLine(p.z - 0.008, 0.00062, aa) * smoothstep(0.08, 0.10, ax) * smoothstep(0.02, 0.04, p.y) * smoothstep(0.14, 0.12, p.y));
+  } else if (b == 2 || b == 3) {
+    // Abdomen plates: delicate chevron mid-divider & lateral oblique border
+    float abMid = (b == 3) ? 0.046 : 0.042;
+    if (b == 3) {
+      s = max(s, panelLine(p.y - (abMid - 0.006 * clamp(p.z / 0.075, 0.0, 1.0)), 0.00058, aa) * smoothstep(-0.03, 0.01, p.z));
+    }
+    s = max(s, panelLine(abs(p.z) - 0.018, 0.00058, aa) * smoothstep(0.055, 0.072, ax));
+    if (p.z > 0.02) {
+      s = max(s, panelLine(ax, 0.00050, aa) * 0.45);
+    }
+  } else if (b == 1) {
+    // Pelvis: crisp iliac crest line & center seam
+    s = max(s, panelLine(p.y - 0.042, 0.00062, aa) * smoothstep(-0.08, 0.08, abs(p.z)));
+    s = max(s, panelLine(ax, 0.00054, aa) * smoothstep(-0.08, -0.04, p.y));
+    s = max(s, panelLine(abs(p.z) - 0.014, 0.00058, aa) * smoothstep(0.04, 0.06, ax));
+  } else if (b == 27 || b == 30) {
+    // Thigh: lateral split line, oblique upper hip cuff, lower pre-knee band
+    s = max(s, panelLine(p.z - 0.004, 0.00060, aa) * smoothstep(0.03, 0.05, ax) * smoothstep(-0.04, -0.06, p.y) * smoothstep(-0.39, -0.37, p.y));
+    s = max(s, panelLine(p.y - (-0.092 + p.z * 0.28), 0.00060, aa) * smoothstep(-0.04, -0.055, p.y));
+    s = max(s, panelLine(p.y + 0.348, 0.00060, aa));
+  } else if (b == 28 || b == 31) {
+    // Shin: lateral split line, ankle collar ring, rear calf midline
+    s = max(s, panelLine(p.z - 0.002, 0.00058, aa) * smoothstep(0.022, 0.036, ax) * smoothstep(-0.04, -0.06, p.y) * smoothstep(-0.38, -0.36, p.y));
+    s = max(s, panelLine(p.y + 0.336, 0.00058, aa));
+    if (p.z < -0.018) {
+      s = max(s, panelLine(ax, 0.00052, aa) * smoothstep(-0.05, -0.08, p.y) * smoothstep(-0.35, -0.32, p.y));
+    }
+  }
+  return clamp(s, 0.0, 1.0);
 }
 
 void main() {
@@ -366,14 +450,33 @@ void main() {
   vec3 emissive = vec3(0.0);
   float ao = clamp(vAo, 0.06, 1.0);
 
+  // Evaluate screen-space derivatives in uniform control flow across all materials
+  vec3 dpdx = dFdx(vWorldPos);
+  vec3 dpdy = dFdy(vWorldPos);
+  float seamPxAA = max(length(fwidth(vLocalPos)), 0.00018);
+  float procSeam = evalPanelSeam(vLocalPos, vBone, seamPxAA);
+  float seamAA = max(fwidth(vSeam), 0.02);
+  float seamMask = clamp(max(smoothstep(0.32 - seamAA * 0.5, 0.78 + seamAA * 0.5, vSeam), procSeam), 0.0, 1.0);
+  float dsdx = dFdx(seamMask);
+  float dsdy = dFdy(seamMask);
+
   if (mat == 0) {
-    // Glossy Clearcoat Porcelain Ceramic with crisp laser-cut graphite panel grooves
-    float micro = noise2(vUv * 110.0) * 0.025;
-    float seamMask = smoothstep(0.18, 0.76, vSeam);
-    albedo = mix(vec3(0.77, 0.78, 0.795), vec3(0.095, 0.102, 0.114), seamMask * 0.85);
-    rough = clamp(0.24 + micro + seamMask * 0.52, 0.10, 0.88);
-    clearcoat = 1.0 * (1.0 - seamMask * 0.92);
-    clearcoatRough = 0.048;
+    // Glossy Clearcoat Porcelain Ceramic with razor-sharp procedural panel seams
+    float micro = noise2(vUv * 120.0) * 0.022;
+    // Screen-space bevel normal tilt so machined seam edges catch real specular glints
+    vec3 r1 = cross(dpdy, N);
+    vec3 r2 = cross(N, dpdx);
+    float det = dot(dpdx, r1);
+    if (abs(det) > 1e-8) {
+      vec3 surfGrad = sign(det) * (dsdx * r1 + dsdy * r2) / max(abs(det), 1e-5);
+      N = normalize(N - clamp(surfGrad * 0.00045, vec3(-0.24), vec3(0.24)));
+      NdotV = max(dot(N, V), 0.001);
+      R = reflect(-V, N);
+    }
+    albedo = mix(vec3(0.81, 0.82, 0.835), vec3(0.060, 0.065, 0.075), seamMask * 0.90);
+    rough = clamp(0.22 + micro + seamMask * 0.56, 0.09, 0.90);
+    clearcoat = 1.0 * (1.0 - seamMask * 0.94);
+    clearcoatRough = 0.044;
   } else if (mat == 1) {
     // Dark Anodized Titanium endoskeleton frame
     float micro = noise2(vUv * 128.0) * 0.055;
@@ -381,12 +484,13 @@ void main() {
     metallic = 0.88;
     rough = clamp(0.28 + micro, 0.16, 0.56);
   } else if (mat == 2) {
-    // Brushed Satin Aluminum / turned steel inner arms, pistons, ear hub drum
-    float brush = noise2(vec2(vUv.x * 20.0, vUv.y * 320.0)) * 0.09;
-    float lathe = sin(vUv.y * 96.0 * PI) * 0.018;
-    albedo = vec3(0.73, 0.75, 0.775) * (1.0 - smoothstep(0.35, 0.7, vSeam) * 0.42 + lathe);
+    // Brushed Satin Aluminum / turned steel inner arms, pistons, ear hub drum with fine ticks
+    float brush = noise2(vec2(vUv.x * 20.0, vUv.y * 320.0)) * 0.085;
+    float lathe = sin(vUv.y * 120.0 * PI) * 0.022;
+    float dialTick = smoothstep(0.42, 0.48, abs(fract(vUv.x * 60.0) - 0.5)) * step(0.88, vUv.y);
+    albedo = vec3(0.74, 0.76, 0.785) * (1.0 - smoothstep(0.35, 0.7, vSeam) * 0.42 + lathe - dialTick * 0.25);
     metallic = 0.96;
-    rough = clamp(0.17 + brush, 0.10, 0.36);
+    rough = clamp(0.16 + brush, 0.09, 0.34);
   } else if (mat == 3) {
     // Ribbed Woven Carbon Fiber / Graphite neck sleeve
     float twill = sin((vUv.x * 96.0 + vUv.y * 96.0) * PI) * 0.5 + 0.5;
@@ -394,40 +498,44 @@ void main() {
     metallic = 0.22;
     rough = mix(0.56, 0.30, twill);
   } else if (mat == 4) {
-    // Procedural Razor-Sharp Optical Eye (sclera + dark limbus + radial fibers + live pupil!)
+    // Procedural Razor-Sharp Optical Eye (sclera + dark limbus + radial fibers + catchlights)
     float phi = vUv.y * PI; // 0 = optical front pole (+Z)
     float ang = vUv.x * 2.0 * PI;
-    float pupilR = clamp(0.275 - (uIrisAperture - 1.0) * 0.11, 0.17, 0.32);
-    float irisOuter = 0.625;
-    float aa = max(fwidth(phi), 0.008);
+    float pupilR = clamp(0.215 - (uIrisAperture - 1.0) * 0.08, 0.14, 0.25);
+    float irisOuter = 0.555;
+    float aa = max(fwidth(phi), 0.006);
 
     float inIris = 1.0 - smoothstep(irisOuter - aa, irisOuter + aa, phi);
     float inPupil = 1.0 - smoothstep(pupilR - aa, pupilR + aa, phi);
     float irisT = clamp((phi - pupilR) / max(irisOuter - pupilR, 0.05), 0.0, 1.0);
 
-    // Intricate monochrome radial collagen fibers
-    float fiber = 0.5 + 0.5 * sin(ang * 32.0 + sin(ang * 7.0) * 0.9);
-    float fiberFine = 0.5 + 0.5 * sin(ang * 74.0 - irisT * 5.0);
-    float radial = mix(0.58, 1.0, fiber * 0.68 + fiberFine * 0.32);
+    // Intricate monochrome radial collagen stroma
+    float fiber = 0.5 + 0.5 * sin(ang * 36.0 + sin(ang * 9.0) * 0.85);
+    float fiberFine = 0.5 + 0.5 * sin(ang * 82.0 - irisT * 6.0);
+    float radial = mix(0.42, 1.0, fiber * 0.62 + fiberFine * 0.38);
 
-    // Crisp outer dark charcoal limbal ring -> luminous platinum-silver inner collarette
-    float limbus = smoothstep(0.68, 0.98, irisT);
-    vec3 irisCol = mix(vec3(0.78, 0.80, 0.84), vec3(0.22, 0.24, 0.28), irisT * 0.65) * radial;
-    irisCol = mix(irisCol, vec3(0.055, 0.060, 0.068), limbus * 0.92);
+    // Crisp outer dark obsidian limbal ring -> luminous platinum-silver inner collarette
+    float limbus = smoothstep(0.62, 0.96, irisT);
+    vec3 irisCol = mix(vec3(0.76, 0.78, 0.82), vec3(0.14, 0.16, 0.19), irisT * 0.76) * radial;
+    irisCol = mix(irisCol, vec3(0.035, 0.040, 0.046), limbus * 0.96);
 
     // Sclera gently shadowed near orbital corners so eyeballs sit deeply in socket
-    float scleraShade = 1.0 - smoothstep(0.60, 1.18, phi) * 0.58;
-    vec3 scleraCol = vec3(0.82, 0.835, 0.86) * scleraShade;
+    float scleraShade = 1.0 - smoothstep(0.56, 1.12, phi) * 0.62;
+    vec3 scleraCol = vec3(0.84, 0.855, 0.88) * scleraShade;
 
     albedo = mix(scleraCol, irisCol, inIris);
-    albedo = mix(albedo, vec3(0.015, 0.017, 0.020), inPupil);
-    rough = 0.04;
+    albedo = mix(albedo, vec3(0.012, 0.014, 0.018), inPupil);
+    rough = 0.032;
     clearcoat = 1.0;
-    clearcoatRough = 0.018;
+    clearcoatRough = 0.014;
 
-    // Subtle monochrome inner collarette luminosity pulsing gently on gaze lock
-    float ringGlow = exp(-pow((irisT - 0.28) / 0.20, 2.0)) * inIris * (1.0 - inPupil);
-    emissive = vec3(0.55 + 0.65 * uTelemetryPulse) * ringGlow * (0.65 + 0.35 * fiber);
+    // Subtle monochrome inner collarette glow + crisp corneal softbox catchlights
+    float ringGlow = exp(-pow((irisT - 0.24) / 0.16, 2.0)) * inIris * (1.0 - inPupil);
+    vec2 glintPos = vec2(cos(ang), sin(ang)) * phi;
+    float glint1 = exp(-dot(glintPos - vec2(0.13, 0.16), glintPos - vec2(0.13, 0.16)) * 260.0);
+    float glint2 = exp(-dot(glintPos - vec2(-0.18, -0.11), glintPos - vec2(-0.18, -0.11)) * 480.0);
+    emissive = vec3(0.42 + 0.58 * uTelemetryPulse) * ringGlow * (0.60 + 0.40 * fiber)
+      + vec3(1.90) * glint1 + vec3(0.75) * glint2;
   } else if (mat == 5) {
     float irisRing = sin((vUv.y * 22.0 - uIrisAperture * 1.6) * PI) * 0.5 + 0.5;
     albedo = vec3(0.92);
@@ -579,12 +687,12 @@ void main() {
     float a = fi * 2.3999632;
     vec2 off = vec2(cos(a), sin(a)) * uTexel * r;
     vec3 s = texture(uColor, vUv + off).rgb;
-    float bright = max(luma3(s) - 1.32, 0.0);
+    float bright = max(luma3(s) - 1.45, 0.0);
     float w = exp(-r * r * 0.028);
     bloom += s * bright * w;
     wSum += w;
   }
-  c += (bloom / max(wSum, 1e-4)) * 0.24;
+  c += (bloom / max(wSum, 1e-4)) * 0.18;
 
   // ACES Filmic monochrome cool studio grade
   c = aces(c * 0.94);

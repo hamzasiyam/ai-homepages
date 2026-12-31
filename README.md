@@ -4,8 +4,8 @@ Real-time monochrome humanoid sculpture built with **zero-dependency Rust / WebA
 
 ## Highlights
 
-- **Pure Rust -> `wasm32-unknown-unknown` core** (`~110 KB` release binary, zero external crates): procedural high-detail geometry (`74.5K` vertices / `117.5K` triangles) and a 64-bone hierarchical biomechanical kinematics solver streamed zero-copy to WebGL2.
-- **Monochrome "Lab in Heaven" PBR pipeline**: Cook-Torrance GGX shading, clearcoat porcelain ceramic plates, brushed satin aluminum inner arms, twill-woven carbon neck sleeve, analytical studio softbox IBL with dark negative-fill contrast bands, 2048px Vogel-disk PCF soft shadows, stencil-masked planar floor reflection, monochrome ACES Filmic tone mapping, HDR bloom on luminous optical rings, and fine film grain.
+- **Pure Rust -> `wasm32-unknown-unknown` core** (`~119 KB` release binary, zero external crates): procedural high-detail geometry (`100.4K` vertices / `162.2K` triangles) and a 64-bone hierarchical biomechanical kinematics solver streamed zero-copy to WebGL2.
+- **Monochrome "Lab in Heaven" PBR pipeline**: Cook-Torrance GGX shading, clearcoat porcelain ceramic plates with analytical `fwidth`-anti-aliased panel seams and screen-space bevel normal tilting, procedural optical iris shader with corneal catchlights, brushed satin aluminum inner arms, twill-woven carbon neck sleeve, analytical studio softbox IBL with dark negative-fill contrast bands, 2048px Vogel-disk PCF soft shadows, stencil-masked planar floor reflection, FXAA edge smoothing, monochrome ACES Filmic tone mapping, HDR bloom on luminous optical rings, and fine film grain.
 - **Extensive hover gaze choreography**: 3 flanking menu items on the left and 3 on the right. Hovering any item triggers saccadic eye pre-lead, eyelid follow, iris dilation, counter-rotating ear gyro spin, distributed C1–C7 cervical articulation, live anchor-to-anchor hydraulic neck/waist pistons, delayed thoracic/abdominal counter-twist, poised arm lift, staggered 5-finger curl wave, and grounded 2-bone leg IK weight shift.
 
 ## Build & Run

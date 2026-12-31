@@ -145,6 +145,11 @@ mod tests {
             let foot_r_y = eng.rig.bones[anatomy::B_FOOT_R as usize].m[13];
             assert!((foot_l_y - anatomy::ANKLE_Y).abs() < 0.008, "left foot drifted: {foot_l_y}");
             assert!((foot_r_y - anatomy::ANKLE_Y).abs() < 0.008, "right foot drifted: {foot_r_y}");
+            // Verify legs stay right-handed and forward-facing (+Z column 2 dot world +Z > 0.7)
+            for leg_b in [anatomy::B_THIGH_L, anatomy::B_SHIN_L, anatomy::B_THIGH_R, anatomy::B_SHIN_R] {
+                let fwd_z = eng.rig.bones[leg_b as usize].m[10];
+                assert!(fwd_z > 0.7, "leg bone {leg_b} flipped backward: fwd_z={fwd_z}");
+            }
             if target == 0 {
                 // Head forward (+Z axis in column 2) turns toward negative X for left menu item 0
                 yaw_left = eng.rig.bones[anatomy::B_HEAD as usize].m[8];

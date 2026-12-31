@@ -371,19 +371,19 @@ impl Rig {
         let l_near = hovering && is_left;
         let r_near = hovering && !is_left;
 
-        let clav_l = self.clav_l_lift.step(0.018 * breath + if l_near { 0.048 } else { -0.014 * hover_amt }, dt);
-        let clav_r = self.clav_r_lift.step(0.018 * breath + if r_near { 0.048 } else { -0.014 * hover_amt }, dt);
+        let clav_l = self.clav_l_lift.step(0.014 * breath + if l_near { 0.038 } else { -0.012 * hover_amt }, dt);
+        let clav_r = self.clav_r_lift.step(0.014 * breath + if r_near { 0.038 } else { -0.012 * hover_amt }, dt);
 
         // Subtle serene contrapposto counter-balance (never stiffly flapping sideways)
-        let a_lp = self.arm_l_pitch.step(if l_near { -0.14 - arm_lift * 0.85 } else if r_near { 0.06 } else { 0.03 + 0.015 * breath_slow }, dt);
-        let a_lr = self.arm_l_roll.step(if l_near { -0.185 - arm_lift * 0.25 } else { -0.158 - 0.012 * breath }, dt);
-        let el_l = self.elbow_l.step(if l_near { 0.36 + arm_lift * 0.95 } else { 0.24 + 0.025 * breath }, dt);
-        let wr_l = self.wrist_l_pitch.step(if l_near { -0.12 } else { 0.03 }, dt);
+        let a_lp = self.arm_l_pitch.step(if l_near { -0.18 - arm_lift * 0.90 } else if r_near { 0.08 } else { 0.03 + 0.015 * breath_slow }, dt);
+        let a_lr = self.arm_l_roll.step(if l_near { -0.155 - arm_lift * 0.24 } else { -0.125 - 0.012 * breath }, dt);
+        let el_l = self.elbow_l.step(if l_near { 0.42 + arm_lift * 1.05 } else { 0.25 + 0.025 * breath }, dt);
+        let wr_l = self.wrist_l_pitch.step(if l_near { -0.16 - 0.05 * tier } else { 0.03 }, dt);
 
-        let a_rp = self.arm_r_pitch.step(if r_near { -0.14 - arm_lift * 0.85 } else if l_near { 0.06 } else { 0.03 - 0.015 * breath_slow }, dt);
-        let a_rr = self.arm_r_roll.step(if r_near { 0.185 + arm_lift * 0.25 } else { 0.158 + 0.012 * breath }, dt);
-        let el_r = self.elbow_r.step(if r_near { 0.36 + arm_lift * 0.95 } else { 0.24 + 0.025 * breath }, dt);
-        let wr_r = self.wrist_r_pitch.step(if r_near { -0.12 } else { 0.03 }, dt);
+        let a_rp = self.arm_r_pitch.step(if r_near { -0.18 - arm_lift * 0.90 } else if l_near { 0.08 } else { 0.03 - 0.015 * breath_slow }, dt);
+        let a_rr = self.arm_r_roll.step(if r_near { 0.155 + arm_lift * 0.24 } else { 0.125 + 0.012 * breath }, dt);
+        let el_r = self.elbow_r.step(if r_near { 0.42 + arm_lift * 1.05 } else { 0.25 + 0.025 * breath }, dt);
+        let wr_r = self.wrist_r_pitch.step(if r_near { -0.16 - 0.05 * tier } else { 0.03 }, dt);
 
         // Staggered delicate finger wave when near-side arm responds
         let mut fc_l = [0.0f32; 5];
@@ -456,8 +456,8 @@ impl Rig {
             let e_pos = Vec3::new(side * EYE_LOCAL_X, EYE_LOCAL_Y, EYE_LOCAL_Z);
             b[b_eye as usize] = head_m.mul(Mat4::translate(e_pos)).mul(eye_rot);
             // Upper lid tracks downward eye pitch + widens slightly when attentive + closes on blink
-            let up_ang = -0.14 * (lid_open - 1.0) + eye_pitch * 0.42 + self.blink_val * 0.62;
-            let lo_ang = 0.08 * (lid_open - 1.0) + eye_pitch * 0.22 - self.blink_val * 0.28;
+            let up_ang = -0.12 * (lid_open - 1.0) + eye_pitch * 0.44 + self.blink_val * 0.72;
+            let lo_ang = 0.07 * (lid_open - 1.0) + eye_pitch * 0.22 - self.blink_val * 0.34;
             b[b_lup as usize] = head_m.mul(Mat4::translate(e_pos)).mul(Mat4::rot_x(up_ang));
             b[b_llo as usize] = head_m.mul(Mat4::translate(e_pos)).mul(Mat4::rot_x(lo_ang));
         }
@@ -481,14 +481,16 @@ impl Rig {
             (-1.0f32, B_CLAV_L, clav_l, B_UPPER_ARM_L, a_lp, a_lr, B_FOREARM_L, el_l, B_HAND_L, wr_l, B_FINGERS_L, fc_l),
             (1.0f32, B_CLAV_R, clav_r, B_UPPER_ARM_R, a_rp, a_rr, B_FOREARM_R, el_r, B_HAND_R, wr_r, B_FINGERS_R, fc_r),
         ] {
+            let is_near = (side < 0.0 && l_near) || (side > 0.0 && r_near);
+            let scap_yaw = if is_near { side * 0.14 } else if hovering { -side * 0.06 } else { 0.0 };
             let clav_m = thorax_m
                 .mul(Mat4::translate(Vec3::new(side * CLAV_X, CLAV_Y, CLAV_Z)))
-                .mul(Mat4::rot_z(-side * clav_lift));
+                .mul(Mat4::euler_yxz(scap_yaw, 0.0, -side * clav_lift));
             b[b_cl as usize] = clav_m;
 
             let up_m = clav_m
                 .mul(Mat4::translate(Vec3::new(side * SHOULDER_FROM_CLAV_X, SHOULDER_FROM_CLAV_Y, SHOULDER_FROM_CLAV_Z)))
-                .mul(Mat4::euler_yxz(side * 0.14, ap, ar));
+                .mul(Mat4::euler_yxz(side * 0.12, ap, ar));
             b[b_up as usize] = up_m;
 
             let fo_m = up_m
@@ -496,9 +498,10 @@ impl Rig {
                 .mul(Mat4::rot_x(-el));
             b[b_fo as usize] = fo_m;
 
+            let wrist_yaw = if is_near { -side * (0.24 + 0.06 * tier) } else { 0.0 };
             let ha_m = fo_m
                 .mul(Mat4::translate(Vec3::new(0.0, -FOREARM_LEN, 0.0)))
-                .mul(Mat4::euler_yxz(0.0, wr, -side * 0.10));
+                .mul(Mat4::euler_yxz(wrist_yaw, wr, -side * 0.10));
             b[b_ha as usize] = ha_m;
 
             let f_anchors: [(f32, f32, f32, f32); 5] = [
@@ -529,64 +532,66 @@ impl Rig {
             (1.0f32, B_THIGH_R, B_SHIN_R, B_FOOT_R),
         ] {
             let hip_w = pelvis_m.transform_point(Vec3::new(side * HIP_X, HIP_Y_OFF, 0.0));
-            let ankle_target = Vec3::new(side * 0.114, ANKLE_Y, 0.010 * side);
-            let pole = Vec3::new(side * 0.08, 0.0, 1.0);
+            let ankle_target = Vec3::new(side * 0.108, ANKLE_Y, 0.010 * side);
+            let pole = Vec3::new(side * 0.06, 0.0, 1.0);
             let (knee_w, foot_ankle_w) = two_bone_ik(hip_w, ankle_target, THIGH_LEN, SHIN_LEN, pole);
 
+            // Right-handed leg basis with local -Y pointing down the limb and +Z pointing forward.
             let th_down = knee_w.sub(hip_w).norm();
-            let th_right = Vec3::new(0.0, 0.0, 1.0).cross(th_down).norm().scale(-1.0);
-            let th_fwd = th_down.cross(th_right).norm();
-            // Local -Y points from hip -> knee
-            b[b_th as usize] = Mat4::from_basis(hip_w, th_right, th_down.scale(-1.0), th_fwd);
+            let th_up = th_down.scale(-1.0);
+            let th_right = Vec3::new(0.0, 0.0, 1.0).cross(th_down).norm();
+            let th_fwd = th_right.cross(th_up).norm();
+            b[b_th as usize] = Mat4::from_basis(hip_w, th_right, th_up, th_fwd);
 
             let sh_down = foot_ankle_w.sub(knee_w).norm();
-            let sh_right = Vec3::new(0.0, 0.0, 1.0).cross(sh_down).norm().scale(-1.0);
-            let sh_fwd = sh_down.cross(sh_right).norm();
-            b[b_sh as usize] = Mat4::from_basis(knee_w, sh_right, sh_down.scale(-1.0), sh_fwd);
+            let sh_up = sh_down.scale(-1.0);
+            let sh_right = Vec3::new(0.0, 0.0, 1.0).cross(sh_down).norm();
+            let sh_fwd = sh_right.cross(sh_up).norm();
+            b[b_sh as usize] = Mat4::from_basis(knee_w, sh_right, sh_up, sh_fwd);
 
-        // Feet stay flat and flush on the alabaster floor with subtle natural toe-out
-        b[b_ft as usize] = Mat4::translate(foot_ankle_w).mul(Mat4::rot_y(side * 0.12));
+            // Feet stay flat and flush on the alabaster floor with subtle natural toe-out
+            b[b_ft as usize] = Mat4::translate(foot_ankle_w).mul(Mat4::rot_y(side * 0.10));
         }
 
-        // --- Live anchor-to-anchor hydraulic neck pistons seated cleanly behind chin ---
-        let n_piston_l_top = head_m.transform_point(Vec3::new(-0.022, 0.018, 0.012));
-        let n_piston_l_bot = thorax_m.transform_point(Vec3::new(-0.032, 0.232, 0.028));
-        let n_piston_l_mid = n_piston_l_bot.lerp(n_piston_l_top, 0.56);
-        b[B_NECK_PISTON_0 as usize] = Mat4::align_segment(n_piston_l_bot, n_piston_l_mid, 0.0056);
-        b[B_NECK_PISTON_1 as usize] = Mat4::align_segment(n_piston_l_mid, n_piston_l_top, 0.0036);
+        // --- Live anchor-to-anchor hydraulic neck pistons seated cleanly inside jaw & collar ---
+        let n_piston_l_top = head_m.transform_point(Vec3::new(-0.021, 0.022, 0.008));
+        let n_piston_l_bot = thorax_m.transform_point(Vec3::new(-0.028, 0.226, 0.016));
+        let n_piston_l_mid = n_piston_l_bot.lerp(n_piston_l_top, 0.54);
+        b[B_NECK_PISTON_0 as usize] = Mat4::align_segment(n_piston_l_bot, n_piston_l_mid, 0.0044);
+        b[B_NECK_PISTON_1 as usize] = Mat4::align_segment(n_piston_l_mid, n_piston_l_top, 0.0029);
 
-        let n_piston_r_top = head_m.transform_point(Vec3::new(0.022, 0.018, 0.012));
-        let n_piston_r_bot = thorax_m.transform_point(Vec3::new(0.032, 0.232, 0.028));
-        let n_piston_r_mid = n_piston_r_bot.lerp(n_piston_r_top, 0.56);
-        b[B_NECK_PISTON_2 as usize] = Mat4::align_segment(n_piston_r_bot, n_piston_r_mid, 0.0056);
-        b[B_NECK_PISTON_3 as usize] = Mat4::align_segment(n_piston_r_mid, n_piston_r_top, 0.0036);
+        let n_piston_r_top = head_m.transform_point(Vec3::new(0.021, 0.022, 0.008));
+        let n_piston_r_bot = thorax_m.transform_point(Vec3::new(0.028, 0.226, 0.016));
+        let n_piston_r_mid = n_piston_r_bot.lerp(n_piston_r_top, 0.54);
+        b[B_NECK_PISTON_2 as usize] = Mat4::align_segment(n_piston_r_bot, n_piston_r_mid, 0.0044);
+        b[B_NECK_PISTON_3 as usize] = Mat4::align_segment(n_piston_r_mid, n_piston_r_top, 0.0029);
 
         // Side-rear neck tendon damper rods tucked smoothly between occipital base & trapezius
-        let ten_l_top = head_m.transform_point(Vec3::new(-0.042, 0.024, -0.030));
-        let ten_l_bot = thorax_m.transform_point(Vec3::new(-0.056, 0.236, -0.030));
-        b[B_NECK_TENDON_L as usize] = Mat4::align_segment(ten_l_bot, ten_l_top, 0.0046);
+        let ten_l_top = head_m.transform_point(Vec3::new(-0.033, 0.026, -0.026));
+        let ten_l_bot = thorax_m.transform_point(Vec3::new(-0.044, 0.228, -0.026));
+        b[B_NECK_TENDON_L as usize] = Mat4::align_segment(ten_l_bot, ten_l_top, 0.0036);
 
-        let ten_r_top = head_m.transform_point(Vec3::new(0.042, 0.024, -0.030));
-        let ten_r_bot = thorax_m.transform_point(Vec3::new(0.056, 0.236, -0.030));
-        b[B_NECK_TENDON_R as usize] = Mat4::align_segment(ten_r_bot, ten_r_top, 0.0046);
+        let ten_r_top = head_m.transform_point(Vec3::new(0.033, 0.026, -0.026));
+        let ten_r_bot = thorax_m.transform_point(Vec3::new(0.044, 0.228, -0.026));
+        b[B_NECK_TENDON_R as usize] = Mat4::align_segment(ten_r_bot, ten_r_top, 0.0036);
 
         // Waist oblique hydraulic stabilizers routed cleanly inside lateral oblique channels
-        let w_l_bot = pelvis_m.transform_point(Vec3::new(-0.090, 0.068, -0.006));
-        let w_l_top = thorax_m.transform_point(Vec3::new(-0.096, 0.026, -0.006));
+        let w_l_bot = pelvis_m.transform_point(Vec3::new(-0.086, 0.068, -0.006));
+        let w_l_top = thorax_m.transform_point(Vec3::new(-0.092, 0.028, -0.006));
         let w_l_mid = w_l_bot.lerp(w_l_top, 0.55);
-        b[B_WAIST_STRUT_L0 as usize] = Mat4::align_segment(w_l_bot, w_l_mid, 0.0058);
-        b[B_WAIST_STRUT_L1 as usize] = Mat4::align_segment(w_l_mid, w_l_top, 0.0038);
+        b[B_WAIST_STRUT_L0 as usize] = Mat4::align_segment(w_l_bot, w_l_mid, 0.0048);
+        b[B_WAIST_STRUT_L1 as usize] = Mat4::align_segment(w_l_mid, w_l_top, 0.0032);
 
-        let w_r_bot = pelvis_m.transform_point(Vec3::new(0.090, 0.068, -0.006));
-        let w_r_top = thorax_m.transform_point(Vec3::new(0.096, 0.026, -0.006));
+        let w_r_bot = pelvis_m.transform_point(Vec3::new(0.086, 0.068, -0.006));
+        let w_r_top = thorax_m.transform_point(Vec3::new(0.092, 0.028, -0.006));
         let w_r_mid = w_r_bot.lerp(w_r_top, 0.55);
-        b[B_WAIST_STRUT_R0 as usize] = Mat4::align_segment(w_r_bot, w_r_mid, 0.0058);
-        b[B_WAIST_STRUT_R1 as usize] = Mat4::align_segment(w_r_mid, w_r_top, 0.0038);
+        b[B_WAIST_STRUT_R0 as usize] = Mat4::align_segment(w_r_bot, w_r_mid, 0.0048);
+        b[B_WAIST_STRUT_R1 as usize] = Mat4::align_segment(w_r_mid, w_r_top, 0.0032);
 
         // Inner cervical central core shaft
-        let sp_bot = thorax_m.transform_point(Vec3::new(0.0, 0.238, -0.004));
-        let sp_top = head_m.transform_point(Vec3::new(0.0, 0.018, -0.008));
-        b[B_SPINE_CORE as usize] = Mat4::align_segment(sp_bot, sp_top, 0.011);
+        let sp_bot = thorax_m.transform_point(Vec3::new(0.0, 0.232, -0.006));
+        let sp_top = head_m.transform_point(Vec3::new(0.0, 0.020, -0.010));
+        b[B_SPINE_CORE as usize] = Mat4::align_segment(sp_bot, sp_top, 0.010);
 
         self.bones = b;
     }

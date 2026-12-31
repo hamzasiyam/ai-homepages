@@ -62,8 +62,8 @@ pub const B_SPINE_CORE: u32 = 63;
 
 // --- Anatomical canonical dimensions (meters, feet on Y=0, facing +Z) ---
 pub const PELVIS_Y: f32 = 0.938;
-pub const HIP_X: f32 = 0.088;
-pub const HIP_Y_OFF: f32 = -0.024;
+pub const HIP_X: f32 = 0.086;
+pub const HIP_Y_OFF: f32 = -0.022;
 pub const THIGH_LEN: f32 = 0.426;
 pub const SHIN_LEN: f32 = 0.420;
 pub const ANKLE_Y: f32 = 0.072;
@@ -71,24 +71,24 @@ pub const ANKLE_Y: f32 = 0.072;
 pub const AB_LOW_OFF: Vec3 = Vec3::new(0.0, 0.076, 0.0);
 pub const AB_MID_OFF: Vec3 = Vec3::new(0.0, 0.084, 0.0);
 pub const THORAX_OFF: Vec3 = Vec3::new(0.0, 0.088, 0.0);
-pub const NECK_LOW_OFF: Vec3 = Vec3::new(0.0, 0.242, -0.008);
-pub const NECK_UP_OFF: Vec3 = Vec3::new(0.0, 0.046, 0.004);
-pub const HEAD_OFF: Vec3 = Vec3::new(0.0, 0.048, 0.006);
+pub const NECK_LOW_OFF: Vec3 = Vec3::new(0.0, 0.232, -0.008);
+pub const NECK_UP_OFF: Vec3 = Vec3::new(0.0, 0.038, 0.003);
+pub const HEAD_OFF: Vec3 = Vec3::new(0.0, 0.040, 0.006);
 
-pub const EYE_LOCAL_X: f32 = 0.0298;
-pub const EYE_LOCAL_Y: f32 = 0.098;
+pub const EYE_LOCAL_X: f32 = 0.0282;
+pub const EYE_LOCAL_Y: f32 = 0.104;
 pub const EYE_LOCAL_Z: f32 = 0.0680;
-pub const EYE_RADIUS: f32 = 0.0146;
+pub const EYE_RADIUS: f32 = 0.0142;
 
-pub const EAR_LOCAL_X: f32 = 0.0685;
-pub const EAR_LOCAL_Y: f32 = 0.086;
+pub const EAR_LOCAL_X: f32 = 0.0615;
+pub const EAR_LOCAL_Y: f32 = 0.098;
 pub const EAR_LOCAL_Z: f32 = -0.014;
 
-pub const CLAV_X: f32 = 0.048;
-pub const CLAV_Y: f32 = 0.214;
+pub const CLAV_X: f32 = 0.044;
+pub const CLAV_Y: f32 = 0.212;
 pub const CLAV_Z: f32 = 0.004;
-pub const SHOULDER_FROM_CLAV_X: f32 = 0.144;
-pub const SHOULDER_FROM_CLAV_Y: f32 = -0.018;
+pub const SHOULDER_FROM_CLAV_X: f32 = 0.130;
+pub const SHOULDER_FROM_CLAV_Y: f32 = -0.022;
 pub const SHOULDER_FROM_CLAV_Z: f32 = -0.008;
 pub const UPPER_ARM_LEN: f32 = 0.285;
 pub const FOREARM_LEN: f32 = 0.258;
@@ -144,64 +144,63 @@ fn build_lab_floor(m: &mut Mesh) {
 }
 
 /// Classic serene profile depth contribution along the midline for realistic Greco-Roman
-/// nose, brow, lips, philtrum, and forward-aligned chin (matching image-1.png).
+/// nose, brow, lips, philtrum, and gracefully tapered oval chin (matching image-1.png).
 #[inline]
 fn profile_relief(ax: f32, y: f32, front: f32) -> (f32, f32, f32, f32) {
-    // Smooth forehead convexity tapering cleanly into subtle glabella dip
-    let forehead = gauss2(ax, y, 0.0, 0.148, 0.052, 0.036) * front;
-    let brow = gauss2(ax, y, 0.029, 0.118, 0.025, 0.011) * front;
-    let glabella = gauss2(ax, y, 0.0, 0.114, 0.014, 0.008) * front;
-    let nasion_dip = gauss2(ax, y, 0.0, 0.105, 0.017, 0.010) * front;
+    let forehead = gauss2(ax, y, 0.0, 0.156, 0.050, 0.034) * front;
+    let brow = gauss2(ax, y, 0.027, 0.124, 0.024, 0.009) * front;
+    let glabella = gauss2(ax, y, 0.0, 0.120, 0.012, 0.007) * front;
+    let nasion_dip = gauss2(ax, y, 0.0, 0.111, 0.014, 0.008) * front;
 
-    // Refined classic nose (gentle ~14mm projection, softly rounded tip, matching image-1.png!)
-    let nose_t = smoothstep(0.106, 0.062, y);
-    let nose_w = 0.0066 + 0.0052 * nose_t;
-    let nose_env = smoothstep(0.110, 0.098, y) * smoothstep(0.049, 0.062, y);
+    // Refined straight classic nose (nasion 0.111 -> tip 0.069 -> subnasale 0.057)
+    let nose_t = smoothstep(0.112, 0.069, y);
+    let nose_w = 0.0054 + 0.0040 * nose_t;
+    let nose_env = smoothstep(0.116, 0.105, y) * smoothstep(0.056, 0.068, y);
     let nose_ridge = (-((ax / nose_w).powi(2))).exp() * nose_env * front;
-    let nose_proj = (0.0022 + 0.0098 * nose_t) * nose_ridge;
-    let nose_tip = gauss2(ax, y, 0.0, 0.061, 0.0102, 0.0088) * front;
-    let alar = gauss2(ax, y, 0.0110, 0.055, 0.0062, 0.0052) * front;
-    let nostril = gauss2(ax, y, 0.0064, 0.050, 0.0038, 0.0028) * front;
-    let subnasale = gauss2(ax, y, 0.0, 0.047, 0.012, 0.0046) * front;
+    let nose_proj = (0.0020 + 0.0122 * nose_t) * nose_ridge;
+    let nose_tip = gauss2(ax, y, 0.0, 0.068, 0.0082, 0.0070) * front;
+    let alar = gauss2(ax, y, 0.0092, 0.063, 0.0050, 0.0042) * front;
+    let nostril = gauss2(ax, y, 0.0054, 0.058, 0.0029, 0.0021) * front;
+    let subnasale = gauss2(ax, y, 0.0, 0.055, 0.010, 0.0038) * front;
 
-    // Delicate philtrum + serene cupid's-bow upper lip + soft lower lip + crisp parting line
-    let philtrum = gauss2(ax, y, 0.0, 0.041, 0.0034, 0.0062) * front;
-    let lip_w = smoothstep(0.025, 0.002, ax) * front;
-    let cupid_dip = 1.0 - 0.14 * gauss(ax, 0.0, 0.0045);
-    let upper_lip = gauss(y, 0.0335, 0.0052) * lip_w * cupid_dip;
-    let lower_lip = gauss(y, 0.0205, 0.0058) * smoothstep(0.022, 0.002, ax) * front;
-    let lip_curve = 0.0014 * (ax / 0.022).powi(2);
-    let lip_seam = gauss(y, 0.0268 - lip_curve, 0.0022)
-        * smoothstep(0.024, 0.001, ax)
+    // Serene cupid's-bow upper lip (0.0465) + parting crease (0.0410) + full lower lip (0.0348)
+    let philtrum = gauss2(ax, y, 0.0, 0.0505, 0.0028, 0.0048) * front;
+    let lip_w = smoothstep(0.026, 0.002, ax) * front;
+    let cupid_dip = 1.0 - 0.16 * gauss(ax, 0.0, 0.0040);
+    let upper_lip = gauss(y, 0.0465, 0.0042) * lip_w * cupid_dip;
+    let lower_lip = gauss(y, 0.0348, 0.0048) * smoothstep(0.023, 0.002, ax) * front;
+    let lip_curve = 0.0012 * (ax / 0.023).powi(2);
+    let lip_seam = gauss(y, 0.0408 - lip_curve, 0.0013)
+        * smoothstep(0.025, 0.001, ax)
         * front;
-    let lip_corner = gauss2(ax, y, 0.022, 0.0255, 0.0048, 0.0045) * front;
+    let lip_corner = gauss2(ax, y, 0.023, 0.0398, 0.0038, 0.0034) * front;
 
-    // Soft mentolabial hollow + oval poised chin sitting cleanly below lower lip
-    let mento = gauss2(ax, y, 0.0, 0.0115, 0.019, 0.0062) * front;
-    let chin_dome = gauss2(ax, y, 0.0, 0.0005, 0.0185, 0.0125) * front;
+    // Soft mentolabial hollow (0.026) + poised oval chin sitting cleanly below lower lip (0.017)
+    let mento = gauss2(ax, y, 0.0, 0.0265, 0.015, 0.0048) * front;
+    let chin_dome = gauss2(ax, y, 0.0, 0.0165, 0.0155, 0.0110) * front;
 
-    let dz = 0.0046 * forehead
-        + 0.0034 * brow
+    let dz = 0.0042 * forehead
+        + 0.0038 * brow
         + 0.0010 * glabella
         - 0.0046 * nasion_dip
         + nose_proj
-        + 0.0042 * nose_tip
-        + 0.0036 * alar
-        - 0.0038 * nostril
-        - 0.0028 * subnasale
+        + 0.0052 * nose_tip
+        + 0.0032 * alar
+        - 0.0040 * nostril
+        - 0.0026 * subnasale
         - 0.0020 * philtrum
-        + 0.0074 * upper_lip
-        + 0.0068 * lower_lip
-        - 0.0052 * lip_seam
-        - 0.0026 * lip_corner
-        - 0.0038 * mento
-        + 0.0086 * chin_dome;
+        + 0.0086 * upper_lip
+        + 0.0080 * lower_lip
+        - 0.0058 * lip_seam
+        - 0.0028 * lip_corner
+        - 0.0040 * mento
+        + 0.0102 * chin_dome;
 
-    let dx_alar = 0.0016 * alar;
+    let dx_alar = 0.0014 * alar;
     let dark = clamp(
-        0.38 * nostril + 0.68 * lip_seam + 0.18 * lip_corner + 0.12 * nasion_dip,
+        0.42 * nostril + 0.72 * lip_seam + 0.22 * lip_corner + 0.14 * nasion_dip,
         0.0,
-        0.88,
+        0.90,
     );
     (dz, dx_alar, lip_seam, dark)
 }
@@ -210,10 +209,10 @@ fn profile_relief(ax: f32, y: f32, front: f32) -> (f32, f32, f32, f32) {
 /// shadow eye sockets (zero ragged cutouts!), crisp conformal circular ear bezel, and
 /// laser-thin panel seam grooves modeled closely on image-1.png and image-4.png.
 fn build_head(m: &mut Mesh) {
-    // 1. Solid dark anodized titanium inner cranium core (visible inside ear cutaway & neck base)
+    // 1. Solid dark anodized titanium inner cranium core (tucked cleanly inside jaw & skull)
     m.add_ellipsoid(
-        Vec3::new(0.0, 0.098, -0.010),
-        Vec3::new(0.064, 0.090, 0.084),
+        Vec3::new(0.0, 0.114, -0.012),
+        Vec3::new(0.056, 0.078, 0.074),
         40,
         28,
         MAT_TITANIUM_DARK,
@@ -247,111 +246,90 @@ fn build_head(m: &mut Mesh) {
             let z0 = sp * cz;
 
             // Classic balanced cranium proportions
-            let mut rx = 0.0755;
-            let mut rz = 0.0965;
+            let mut rx = 0.0730;
+            let mut rz = 0.0945;
 
             // Gentle parietal width & occipital fullness (matches image-1.png side silhouette)
             let parietal = gauss(y0, 0.28, 0.42) * (1.0 - smoothstep(0.20, 0.85, z0));
-            rx += 0.0042 * parietal;
+            rx += 0.0044 * parietal;
             let occ = gauss(y0, 0.14, 0.44) * smoothstep(0.05, -0.85, z0);
-            rz += 0.0085 * occ;
+            rz += 0.0095 * occ;
 
-            // Keep jaw gracefully oval and tapered instead of boxy/square
-            let lower_t = smoothstep(0.08, -0.85, y0);
-            let jaw_narrow = 1.0 - 0.34 * lower_t.powf(1.22) * smoothstep(-0.25, 0.68, z0);
+            // Graceful oval mandibular taper (eliminates wide boxy chin shelf in front view)
+            let lower_t = smoothstep(0.14, -0.90, y0);
+            let jaw_narrow = 1.0 - 0.40 * lower_t.powf(1.22) * smoothstep(-0.28, 0.72, z0);
             rx *= jaw_narrow;
 
-            // Lift lower pole up & slightly back under the mandible so chin face stays unpinched!
-            let pole_tuck = smoothstep(-0.66, -1.0, y0);
-            let front_keep = smoothstep(-0.14, 0.76, cz);
+            // Proper facial height so nose, cupid's-bow lips, and oval chin sit cleanly on front face
+            let pole_tuck = smoothstep(-0.68, -1.0, y0);
+            let front_keep = smoothstep(-0.14, 0.78, cz);
 
             let mut x = x0 * rx;
-            let chin_y_drop = 0.017 * gauss(y0, -0.74, 0.24) * front_keep;
-            let mut y = 0.104 + y0 * 0.104 - chin_y_drop + 0.026 * pole_tuck;
-            // Balanced forward lower-face profile (aligns chin under lips cleanly without boxiness)
-            let z_chin_shift = 0.036 * smoothstep(-0.06, -0.78, y0) * (1.0 - 0.90 * pole_tuck) * front_keep;
-            let mut z = -0.005 + z0 * rz + z_chin_shift - 0.008 * pole_tuck;
+            let chin_y_drop = 0.012 * gauss(y0, -0.80, 0.26) * front_keep * (1.0 - smoothstep(0.0, 0.70, x0.abs()));
+            let mut y = 0.106 + y0 * 0.104 - chin_y_drop + 0.014 * pole_tuck;
+            // Forward lower-face profile aligning lips & chin vertically under nose (image-1.png)
+            let z_chin_shift = 0.036 * smoothstep(0.02, -0.86, y0) * (1.0 - 0.68 * pole_tuck) * front_keep;
+            let mut z = -0.005 + z0 * rz + z_chin_shift - 0.010 * pole_tuck;
 
-            // Subtle refined mandibular angle curving upward toward ear hub
-            let jaw_corner = gauss2(x.abs(), y, 0.044, 0.040, 0.018, 0.022) * smoothstep(-0.35, 0.35, cz);
-            x += x.signum() * 0.0028 * jaw_corner;
-            let sub_mand = smoothstep(0.048, -0.004, y) * smoothstep(0.15, -0.55, z0);
-            y += 0.026 * sub_mand;
+            // Delicate mandibular angle curving smoothly upward toward ear bezel
+            let jaw_corner = gauss2(x.abs(), y, 0.043, 0.048, 0.016, 0.022) * smoothstep(-0.35, 0.35, cz);
+            x += x.signum() * 0.0022 * jaw_corner;
+            let sub_mand = smoothstep(0.056, 0.008, y) * smoothstep(0.22, -0.58, z0);
+            y += 0.028 * sub_mand;
             z += 0.012 * sub_mand;
 
             let ax = x.abs();
-            let front = smoothstep(0.12, 0.70, cz) * (1.0 - smoothstep(-0.88, -0.99, y0));
+            let front = smoothstep(0.12, 0.70, cz) * (1.0 - smoothstep(-0.90, -0.995, y0));
 
             // Refined cheekbone plane (image-1.png)
-            let cheek = gauss2(ax, y, 0.038, 0.068, 0.022, 0.022) * smoothstep(0.05, 0.85, z0);
-            z += 0.0052 * cheek;
-            x += x.signum() * 0.0024 * cheek;
-            let temple_flat = gauss2(ax, y, 0.058, 0.122, 0.020, 0.026) * smoothstep(-0.1, 0.65, z0);
-            x -= x.signum() * 0.0032 * temple_flat;
+            let cheek = gauss2(ax, y, 0.036, 0.074, 0.020, 0.020) * smoothstep(0.05, 0.85, z0);
+            z += 0.0046 * cheek;
+            x += x.signum() * 0.0020 * cheek;
+            let temple_flat = gauss2(ax, y, 0.056, 0.128, 0.018, 0.024) * smoothstep(-0.1, 0.65, z0);
+            x -= x.signum() * 0.0030 * temple_flat;
 
             // Nose, lips, brow, philtrum, chin relief
             let (dz_prof, dx_alar, lip_seam, dark_prof) = profile_relief(ax, y, front);
             z += dz_prof;
             x += x.signum() * dx_alar;
 
-            // Smooth recessed almond orbital cavity (ZERO ragged hole cutout!)
-            let ex = (ax - EYE_LOCAL_X) / 0.0168;
-            let ey = (y - EYE_LOCAL_Y) / 0.0096;
-            let tilt = 0.10 * ex;
+            // Smooth recessed almond orbital cavity opening cleanly around corneal sphere
+            let ex = (ax - EYE_LOCAL_X) / 0.0162;
+            let ey = (y - EYE_LOCAL_Y) / 0.0098;
+            let tilt = 0.07 * ex;
             let orb_r2 = ex * ex + (ey - tilt) * (ey - tilt);
-            let socket_env = smoothstep(2.1, 0.65, orb_r2) * smoothstep(0.45, 0.90, cz);
-            let eye_cavity = smoothstep(1.15, 0.55, orb_r2) * smoothstep(0.50, 0.90, cz);
-            // Push socket floor cleanly behind eyeball center (z ~ 0.056 vs eyeball front 0.0826)
-            z -= 0.0085 * socket_env + 0.0185 * eye_cavity;
+            let socket_env = smoothstep(2.0, 0.68, orb_r2) * smoothstep(0.45, 0.90, cz);
+            let eye_cavity = smoothstep(1.18, 0.52, orb_r2) * smoothstep(0.50, 0.90, cz);
+            z -= 0.0075 * socket_env + 0.0175 * eye_cavity;
 
-            // Flat-machined cheek seat behind circular ear bezel so zero skull edge pokes out
+            // Flat-machined cheek seat behind compact circular ear bezel (360-deg flush fit)
             let ear_dy = y - EAR_LOCAL_Y;
             let ear_dz = z - EAR_LOCAL_Z;
             let ear_r = (ear_dy * ear_dy + ear_dz * ear_dz).sqrt();
             let on_side = x0.abs() > 0.34;
             if on_side {
-                let ear_seat = smoothstep(0.062, 0.044, ear_r);
+                let ear_seat = smoothstep(0.052, 0.036, ear_r);
                 let target_x = x.signum() * (EAR_LOCAL_X - 0.004);
-                x += (target_x - x) * ear_seat * 0.85;
-                // Only skip vertices buried well inside the solid dark gasket cylinder (r_in = 0.0385)
-                if ear_r < 0.0362 {
+                x += (target_x - x) * ear_seat * 0.90;
+                // Only skip vertices buried well inside the solid dark gasket cylinder (r_in = 0.030)
+                if ear_r < 0.0290 {
                     skip_vert[j * cols + i] = true;
                 }
             }
 
-            // Smooth continuous porcelain panel seams (soft machined joinery, zero sawtooth!)
-            let mut seam = 0.0f32;
-            let jaw_seam_y = 0.066 - (z - 0.028) * 0.64;
-            if ax > 0.020 && z > -0.018 && z < 0.066 {
-                seam = seam.max(gauss(y, jaw_seam_y, 0.0038) * smoothstep(0.020, 0.036, ax) * smoothstep(0.066, 0.048, z) * 0.56);
-            }
-            let brow_seam_y = 0.164 - 0.024 * (ax / 0.068).min(1.1);
-            if z > -0.025 {
-                seam = seam.max(gauss(y, brow_seam_y, 0.0042) * smoothstep(-0.025, 0.020, z) * 0.44);
-            }
-            if y > 0.145 && z > -0.088 {
-                seam = seam.max(gauss(ax, 0.0, 0.0030) * smoothstep(0.145, 0.165, y) * 0.48);
-            }
-            if z < -0.020 {
-                seam = seam.max(gauss(y, 0.118 + (z + 0.020) * 0.36, 0.0040) * 0.46);
-                seam = seam.max(gauss(ax, 0.032, 0.0030) * smoothstep(0.038, 0.145, y) * 0.42);
-            }
-            seam = seam.max(lip_seam * 1.15);
-
-            // Subtle tight machined groove indent
-            if seam > 0.12 {
-                let d_in = 0.00045 * seam;
-                x -= x0 * d_in;
-                y -= y0 * d_in;
+            // Diagonal/curved panel seams are evaluated per-pixel in PBR_FS via vLocalPos for zero
+            // Nyquist stipple; only the sculpted lip parting crease lives on vertices here.
+            let seam = lip_seam * 1.15;
+            if seam > 0.14 {
+                let d_in = 0.00050 * seam;
                 z -= z0 * d_in;
             }
 
             let ao = clamp(
-                1.0 - 0.84 * eye_cavity
-                    - 0.30 * socket_env
+                1.0 - 0.78 * eye_cavity
+                    - 0.24 * socket_env
                     - dark_prof
-                    - 0.22 * seam
-                    - 0.30 * pole_tuck,
+                    - 0.22 * pole_tuck,
                 0.08,
                 1.0,
             );
@@ -384,18 +362,18 @@ fn build_head(m: &mut Mesh) {
     m.recompute_normals_range(v_start, i_start);
     m.ensure_radial_outward(v_start, i_start, Vec3::new(0.0, 0.104, -0.005));
 
-    // 3. Machined circular porcelain ear-hub bevel collar (proud & overlaps skull seamlessly!)
+    // 3. Compact flush circular porcelain ear-hub bevel collar (zero overhang past jaw)
     for side in [-1.0f32, 1.0] {
-        let ear_c = Vec3::new(side * (EAR_LOCAL_X - 0.002), EAR_LOCAL_Y, EAR_LOCAL_Z);
+        let ear_c = Vec3::new(side * (EAR_LOCAL_X - 0.003), EAR_LOCAL_Y, EAR_LOCAL_Z);
         let ax = Vec3::new(side, 0.0, 0.0);
 
-        // Thick outer chamfered ceramic housing ring seated flush against flattened skull side
+        // Sleek chamfered ceramic bezel seated snugly into flattened temple/mastoid housing
         m.add_ring_axis(
-            ear_c.add(Vec3::new(-side * 0.003, 0.0, 0.0)),
+            ear_c.add(Vec3::new(-side * 0.004, 0.0, 0.0)),
             ax,
-            0.0410,
-            0.0558,
-            0.016,
+            0.0322,
+            0.0430,
+            0.015,
             72,
             MAT_PORCELAIN,
             0.96,
@@ -404,11 +382,11 @@ fn build_head(m: &mut Mesh) {
         );
         // Inner dark chamfered lip & deep anodized stator barrel extending well inside cranium
         m.add_ring_axis(
-            ear_c.add(Vec3::new(side * 0.0005, 0.0, 0.0)),
+            ear_c.add(Vec3::new(side * 0.0002, 0.0, 0.0)),
             ax,
-            0.0398,
-            0.0428,
-            0.022,
+            0.0312,
+            0.0338,
+            0.020,
             72,
             MAT_TITANIUM_DARK,
             0.46,
@@ -416,11 +394,11 @@ fn build_head(m: &mut Mesh) {
             0.45,
         );
         m.add_ring_axis(
-            ear_c.add(Vec3::new(-side * 0.003, 0.0, 0.0)),
+            ear_c.add(Vec3::new(-side * 0.004, 0.0, 0.0)),
             ax,
-            0.0365,
-            0.0414,
-            0.032,
+            0.0282,
+            0.0326,
+            0.030,
             72,
             MAT_GRAPHITE_MATTE,
             0.22,
@@ -431,27 +409,27 @@ fn build_head(m: &mut Mesh) {
         for k in 0..8 {
             let a = (k as f32 / 8.0) * TAU + 0.39;
             let fp = Vec3::new(
-                side * (EAR_LOCAL_X + 0.0032),
-                EAR_LOCAL_Y + a.sin() * 0.0496,
-                EAR_LOCAL_Z + a.cos() * 0.0496,
+                side * (EAR_LOCAL_X + 0.0018),
+                EAR_LOCAL_Y + a.sin() * 0.0382,
+                EAR_LOCAL_Z + a.cos() * 0.0382,
             );
-            m.add_disc_axis(fp, ax, 0.0018, 0.0025, 0.0004, 8, MAT_TITANIUM_DARK, 0.55, B_HEAD, 0.35);
+            m.add_disc_axis(fp, ax, 0.0014, 0.0022, 0.0003, 8, MAT_TITANIUM_DARK, 0.55, B_HEAD, 0.35);
         }
-        // Subtle monochrome white temple optical pin indicators (image-1.png micro lights!)
+        // Subtle monochrome white temple optical pin indicators (image-1.png micro lights)
         for &(dy, dz, r_dot) in &[
-            (0.018f32, 0.049f32, 0.0014f32),
-            (-0.014, 0.048, 0.0012),
-            (-0.038, 0.036, 0.0011),
-            (0.046, 0.018, 0.0011),
+            (0.014f32, 0.044f32, 0.0012f32),
+            (-0.012, 0.043, 0.0011),
+            (-0.032, 0.032, 0.0010),
+            (0.039, 0.016, 0.0010),
         ] {
-            let p = Vec3::new(side * 0.056, EAR_LOCAL_Y + dy, EAR_LOCAL_Z + dz);
-            m.add_disc_axis(p, Vec3::new(side * 0.85, 0.0, 0.52).norm(), r_dot, 0.002, 0.0004, 10, MAT_MICRO_LIGHT, 1.0, B_HEAD, 0.0);
+            let p = Vec3::new(side * 0.054, EAR_LOCAL_Y + dy, EAR_LOCAL_Z + dz);
+            m.add_disc_axis(p, Vec3::new(side * 0.85, 0.0, 0.52).norm(), r_dot, 0.002, 0.0003, 10, MAT_MICRO_LIGHT, 1.0, B_HEAD, 0.0);
         }
-        // Forehead twin micro sensor pin dots (subtle nod to image-4.png!)
+        // Forehead twin micro sensor pin dots (subtle nod to image-4.png)
         m.add_disc_axis(
-            Vec3::new(side * 0.018, 0.160, 0.068),
+            Vec3::new(side * 0.017, 0.158, 0.066),
             Vec3::new(side * 0.25, 0.35, 0.90).norm(),
-            0.0014,
+            0.0013,
             0.0018,
             0.0003,
             10,
@@ -461,11 +439,11 @@ fn build_head(m: &mut Mesh) {
             0.55,
         );
         // Curved rear braided carbon hydraulic cable tucked cleanly from ear housing into upper neck rear
-        let c0 = Vec3::new(side * 0.054, EAR_LOCAL_Y - 0.034, EAR_LOCAL_Z - 0.022);
-        let c1 = Vec3::new(side * 0.048, EAR_LOCAL_Y - 0.052, EAR_LOCAL_Z - 0.042);
-        let c2 = Vec3::new(side * 0.036, 0.026, -0.046);
-        let c3 = Vec3::new(side * 0.024, 0.006, -0.036);
-        m.add_bezier_tube(c0, c1, c2, c3, 0.0044, 0.14, 18.0, 22, 12, MAT_CARBON_RIB, 0.65, B_HEAD);
+        let c0 = Vec3::new(side * 0.048, EAR_LOCAL_Y - 0.028, EAR_LOCAL_Z - 0.022);
+        let c1 = Vec3::new(side * 0.043, EAR_LOCAL_Y - 0.046, EAR_LOCAL_Z - 0.040);
+        let c2 = Vec3::new(side * 0.032, 0.028, -0.044);
+        let c3 = Vec3::new(side * 0.022, 0.010, -0.034);
+        m.add_bezier_tube(c0, c1, c2, c3, 0.0038, 0.14, 18.0, 22, 12, MAT_CARBON_RIB, 0.65, B_HEAD);
     }
 
     // 4. Low-profile sculpted occipital stabilizer housing behind skull (image-1.png!)
@@ -575,47 +553,47 @@ fn build_eyes_and_lids(m: &mut Mesh) {
                     let arch = (1.0 - s * s).max(0.0).sqrt();
 
                     let lon = s * 0.86;
-                    let canthal_lift = 0.070 * s_out;
-                    // Serene relaxed almond aperture: upper lid gently overlaps top edge of iris
+                    let canthal_lift = 0.060 * s_out;
+                    // Calm serene almond gaze: upper lid barely kisses upper iris rim (image-1/2)
                     let margin_lat = if is_upper {
-                        0.00 + 0.21 * arch.powf(0.80) + canthal_lift
+                        0.02 + 0.27 * arch.powf(0.84) + canthal_lift
                     } else {
-                        0.00 - 0.16 * arch.powf(0.85) + canthal_lift
+                        -0.01 - 0.24 * arch.powf(0.86) + canthal_lift
                     };
                     let fold_lat = if is_upper {
-                        0.58 + 0.32 * arch
+                        0.64 + 0.26 * arch
                     } else {
-                        -0.46 - 0.24 * arch
+                        -0.52 - 0.22 * arch
                     };
                     let lat = margin_lat + (fold_lat - margin_lat) * v;
 
-                    // Snug eyelid contour hugging eyeball with crisp dark lash rim
+                    // Sleek flush lid margin blending seamlessly into orbital rim (no bulging ring)
                     let r_lid = if j == 0 {
-                        r + 0.0003
+                        r + 0.0002
                     } else if j == 1 {
-                        r + 0.0014
+                        r + 0.0007
                     } else {
-                        r + 0.0018 - 0.0010 * v * v
+                        r + 0.0007 - 0.0038 * v * v
                     };
 
                     let nx = lat.cos() * lon.sin();
                     let ny = lat.sin();
                     let nz = lat.cos() * lon.cos();
                     let seam = if j == 0 {
-                        0.95
+                        0.92
                     } else if j == 1 {
-                        0.45
+                        0.28
                     } else if is_upper && j == seg_v - 1 {
-                        0.32
+                        0.36
                     } else {
                         0.0
                     };
                     let ao = if j == 0 {
-                        0.16
+                        0.14
                     } else if j == 1 {
-                        0.45
+                        0.62
                     } else {
-                        0.94 - 0.14 * v
+                        0.94 - 0.18 * v
                     };
                     m.push_vert(
                         Vec3::new(nx * r_lid, ny * r_lid, nz * r_lid),
@@ -653,9 +631,9 @@ fn build_ear_hubs(m: &mut Mesh) {
 
         // Deep recessed matte acoustic backplate (prevents seeing straight through skull)
         m.add_disc_axis(
-            Vec3::new(-side * 0.008, 0.0, 0.0),
+            Vec3::new(-side * 0.007, 0.0, 0.0),
             axis,
-            0.041,
+            0.0328,
             0.008,
             0.001,
             48,
@@ -667,11 +645,11 @@ fn build_ear_hubs(m: &mut Mesh) {
 
         // Outer rotating anodized stator ring with 24 machined radial fins
         m.add_ring_axis(
-            Vec3::new(side * 0.001, 0.0, 0.0),
+            Vec3::new(side * 0.0005, 0.0, 0.0),
             axis,
-            0.032,
-            0.0405,
-            0.016,
+            0.0252,
+            0.0318,
+            0.015,
             64,
             MAT_TITANIUM_DARK,
             0.58,
@@ -679,11 +657,11 @@ fn build_ear_hubs(m: &mut Mesh) {
             0.35,
         );
         m.add_ring_axis(
-            Vec3::new(side * 0.006, 0.0, 0.0),
+            Vec3::new(side * 0.0048, 0.0, 0.0),
             axis,
-            0.0285,
-            0.0345,
-            0.010,
+            0.0224,
+            0.0274,
+            0.009,
             64,
             MAT_GRAPHITE_MATTE,
             0.32,
@@ -692,25 +670,25 @@ fn build_ear_hubs(m: &mut Mesh) {
         );
         for k in 0..24 {
             let a = (k as f32 / 24.0) * TAU;
-            let p0 = Vec3::new(side * 0.0075, a.sin() * 0.0305, a.cos() * 0.0305);
-            let p1 = Vec3::new(side * 0.0075, a.sin() * 0.0398, a.cos() * 0.0398);
+            let p0 = Vec3::new(side * 0.0062, a.sin() * 0.0240, a.cos() * 0.0240);
+            let p1 = Vec3::new(side * 0.0062, a.sin() * 0.0312, a.cos() * 0.0312);
             let mat = if k % 4 == 0 { MAT_CHROME_SATIN } else { MAT_TITANIUM_DARK };
-            m.add_capsule(p0, p1, 0.0012, 0.0012, 8, 4, mat, 0.85, outer_b, 0.12);
+            m.add_capsule(p0, p1, 0.0009, 0.0009, 8, 4, mat, 0.85, outer_b, 0.12);
         }
         // 4 subtle optical synchronization index pips on outer rotary drum
         for k in 0..4 {
             let a = (k as f32 / 4.0) * TAU + 0.39;
-            let p = Vec3::new(side * 0.0105, a.sin() * 0.0365, a.cos() * 0.0365);
-            m.add_disc_axis(p, axis, 0.0012, 0.0015, 0.0002, 8, MAT_MICRO_LIGHT, 1.0, outer_b, 0.0);
+            let p = Vec3::new(side * 0.0086, a.sin() * 0.0288, a.cos() * 0.0288);
+            m.add_disc_axis(p, axis, 0.0009, 0.0013, 0.0002, 8, MAT_MICRO_LIGHT, 1.0, outer_b, 0.0);
         }
 
         // Inner counter-rotating brushed aluminum turned turbine hub + porcelain center ring
         m.add_disc_axis(
-            Vec3::new(side * 0.004, 0.0, 0.0),
+            Vec3::new(side * 0.0032, 0.0, 0.0),
             axis,
-            0.0285,
-            0.014,
-            0.0022,
+            0.0226,
+            0.013,
+            0.0020,
             64,
             MAT_CHROME_SATIN,
             0.92,
@@ -718,11 +696,11 @@ fn build_ear_hubs(m: &mut Mesh) {
             0.08,
         );
         m.add_ring_axis(
-            Vec3::new(side * 0.0095, 0.0, 0.0),
+            Vec3::new(side * 0.0078, 0.0, 0.0),
             axis,
-            0.0222,
-            0.0242,
-            0.003,
+            0.0174,
+            0.0190,
+            0.0028,
             56,
             MAT_TITANIUM_DARK,
             0.44,
@@ -730,11 +708,11 @@ fn build_ear_hubs(m: &mut Mesh) {
             0.65,
         );
         m.add_disc_axis(
-            Vec3::new(side * 0.0092, 0.0, 0.0),
+            Vec3::new(side * 0.0076, 0.0, 0.0),
             axis,
-            0.0202,
-            0.006,
-            0.0018,
+            0.0158,
+            0.0055,
+            0.0015,
             56,
             MAT_PORCELAIN,
             0.96,
@@ -742,11 +720,11 @@ fn build_ear_hubs(m: &mut Mesh) {
             0.06,
         );
         m.add_ring_axis(
-            Vec3::new(side * 0.0108, 0.0, 0.0),
+            Vec3::new(side * 0.0090, 0.0, 0.0),
             axis,
-            0.0168,
-            0.0182,
-            0.0026,
+            0.0130,
+            0.0142,
+            0.0024,
             56,
             MAT_TITANIUM_DARK,
             0.46,
@@ -755,15 +733,15 @@ fn build_ear_hubs(m: &mut Mesh) {
         );
         for k in 0..3 {
             let a = (k as f32 / 3.0) * TAU;
-            let p = Vec3::new(side * 0.0114, a.sin() * 0.0108, a.cos() * 0.0108);
-            m.add_disc_axis(p, axis, 0.0017, 0.002, 0.0004, 6, MAT_CHROME_SATIN, 0.88, inner_b, 0.25);
+            let p = Vec3::new(side * 0.0095, a.sin() * 0.0092, a.cos() * 0.0092);
+            m.add_disc_axis(p, axis, 0.0014, 0.0018, 0.0003, 6, MAT_CHROME_SATIN, 0.88, inner_b, 0.25);
         }
         m.add_disc_axis(
-            Vec3::new(side * 0.0116, 0.0, 0.0),
+            Vec3::new(side * 0.0098, 0.0, 0.0),
             axis,
-            0.0042,
-            0.003,
-            0.0007,
+            0.0036,
+            0.0028,
+            0.0006,
             24,
             MAT_GRAPHITE_MATTE,
             0.35,
@@ -776,39 +754,39 @@ fn build_ear_hubs(m: &mut Mesh) {
 /// Graceful anatomically tapered cervical column: finely ribbed carbon rear sleeve,
 /// sculpted sleek ceramic sternocleidomastoid side cowlings, stacked titanium trachea rings.
 fn build_neck(m: &mut Mesh) {
-    // Broad lower carbon-ribbed sleeve flaring slightly at trapezius root
-    m.add_lathe(Vec3::new(0.0, 0.0, -0.014), 40, 32, B_NECK_LOW, MAT_CARBON_RIB, |t| {
-        let rib = (t * 16.0 * TAU).sin();
-        let flare = 0.012 * (1.0 - t).powi(2);
-        let r = 0.044 - 0.005 * t + flare + 0.0014 * rib;
+    // Sleek tapered lower carbon-ribbed cervical sleeve flaring gently into trapezius collar
+    m.add_lathe(Vec3::new(0.0, 0.0, -0.012), 40, 32, B_NECK_LOW, MAT_CARBON_RIB, |t| {
+        let rib = (t * 15.0 * TAU).sin();
+        let flare = 0.011 * (1.0 - t).powi(2);
+        let r = 0.039 - 0.005 * t + flare + 0.0012 * rib;
         let ao = 0.68 + 0.14 * rib;
-        (r, -0.022 + t * 0.088, ao, (0.5 - 0.5 * rib).powf(2.0) * 0.55)
+        (r, -0.018 + t * 0.074, ao, (0.5 - 0.5 * rib).powf(2.0) * 0.55)
     });
 
-    // Sleek sculpted porcelain cervical side fairings (replaces clunky floating vertical sausages!)
+    // Snug sculpted porcelain SCM side fairings hugging the neck core smoothly
     for side in [-1.0f32, 1.0] {
-        m.add_lofted_shell(18, 16, B_NECK_LOW, MAT_PORCELAIN, true, true, |th, v| {
-            let y = -0.016 + v * 0.076;
-            let cx = side * (0.048 - 0.012 * v);
-            let cz = -0.016 + 0.006 * v;
-            let rx = 0.013 - 0.004 * v;
-            let rz = 0.022 - 0.005 * v;
-            let seam = if v < 0.08 || v > 0.92 { 0.45 } else { gauss(th.cos(), 0.0, 0.25) * 0.28 };
+        m.add_lofted_shell(20, 16, B_NECK_LOW, MAT_PORCELAIN, true, true, |th, v| {
+            let y = -0.012 + v * 0.064;
+            let cx = side * (0.041 - 0.010 * v);
+            let cz = -0.014 + 0.005 * v;
+            let rx = 0.0095 - 0.003 * v;
+            let rz = 0.017 - 0.004 * v;
+            let seam = if v < 0.08 || v > 0.92 { 0.45 } else { gauss(th.cos(), 0.0, 0.16) * 0.34 };
             (Vec3::new(cx + th.sin() * rx, y, cz + th.cos() * rz), 0.92 - 0.16 * seam, seam)
         });
     }
 
     // Upper neck finely stacked anodized trachea vertebrae + satin rings
-    for k in 0..6 {
-        let y = -0.004 + k as f32 * 0.0112;
-        let r = 0.0245 - k as f32 * 0.0010;
-        m.add_disc_axis(Vec3::new(0.0, y, 0.002), Vec3::Y, r, 0.0072, 0.0018, 32, MAT_TITANIUM_DARK, 0.66, B_NECK_UP, 0.22);
-        m.add_ring_axis(Vec3::new(0.0, y + 0.0038, 0.002), Vec3::Y, r * 0.78, r * 0.99, 0.0032, 32, MAT_CHROME_SATIN, 0.88, B_NECK_UP, 0.14);
+    for k in 0..5 {
+        let y = -0.003 + k as f32 * 0.0108;
+        let r = 0.0218 - k as f32 * 0.0009;
+        m.add_disc_axis(Vec3::new(0.0, y, 0.002), Vec3::Y, r, 0.0068, 0.0016, 32, MAT_TITANIUM_DARK, 0.66, B_NECK_UP, 0.22);
+        m.add_ring_axis(Vec3::new(0.0, y + 0.0035, 0.002), Vec3::Y, r * 0.78, r * 0.99, 0.0030, 32, MAT_CHROME_SATIN, 0.88, B_NECK_UP, 0.14);
     }
-    m.add_lathe(Vec3::new(0.0, 0.0, -0.018), 36, 24, B_NECK_UP, MAT_CARBON_RIB, |t| {
-        let rib = (t * 12.0 * TAU).sin();
-        let r = 0.039 - 0.003 * t + 0.0012 * rib;
-        (r, -0.010 + t * 0.072, 0.64 + 0.14 * rib, (0.5 - 0.5 * rib).powf(2.0) * 0.55)
+    m.add_lathe(Vec3::new(0.0, 0.0, -0.016), 36, 24, B_NECK_UP, MAT_CARBON_RIB, |t| {
+        let rib = (t * 11.0 * TAU).sin();
+        let r = 0.034 - 0.003 * t + 0.0010 * rib;
+        (r, -0.008 + t * 0.062, 0.64 + 0.14 * rib, (0.5 - 0.5 * rib).powf(2.0) * 0.55)
     });
 }
 
@@ -841,63 +819,46 @@ fn build_thorax(m: &mut Mesh) {
             let ax = sx.abs();
 
             // Natural V-taper from narrow waist ribs (v=0) up to athletic shoulder line (v=0.72),
-            // sloping gracefully inward across trapezius up to neck collar (v=1.0)!
+            // sloping gracefully inward across trapezius up to neck collar (v=1.0).
             let rib_swell = smoothstep(0.0, 0.70, v);
             let trap_in = smoothstep(0.72, 1.0, v);
-            let width = 0.106 + 0.068 * rib_swell - 0.106 * trap_in.powf(1.25);
-            let depth = 0.074 + 0.034 * rib_swell - 0.042 * trap_in.powf(1.25);
+            let width = 0.104 + 0.064 * rib_swell - 0.108 * trap_in.powf(1.22);
+            let depth = 0.074 + 0.032 * rib_swell - 0.044 * trap_in.powf(1.22);
 
-            // Gentle epigastric arch at bottom of ribcage meeting upper ab plate cleanly
-            let bottom_arch = 0.010 * smoothstep(0.0, 0.75, cz) * (1.0 - smoothstep(0.0, 0.65, ax)) * (1.0 - v);
-            let y_base = 0.002 + v * 0.250 + bottom_arch;
+            // Gentle epigastric arch at bottom of ribcage meeting overlapped upper ab plate cleanly
+            let bottom_arch = 0.006 * smoothstep(0.0, 0.75, cz) * (1.0 - smoothstep(0.0, 0.65, ax)) * (1.0 - v);
+            let y_base = 0.002 + v * 0.242 + bottom_arch;
             // Slight sternal notch dip at front neck collar
-            let y_adj = y_base - 0.024 * smoothstep(0.84, 1.0, v) * smoothstep(0.10, 0.90, cz);
+            let y_adj = y_base - 0.022 * smoothstep(0.84, 1.0, v) * smoothstep(0.10, 0.90, cz);
 
             let mut x = sx * width;
             let mut z = cz * depth + 0.008 * smoothstep(0.05, 0.62, v);
 
-            // Smooth sculptural pectoral contour (plain & dignified like image-2.png!)
+            // Smooth sculptural pectoral contour (plain & dignified like image-2.png)
             let pec = gauss2(ax, v, 0.42, 0.56, 0.36, 0.22) * smoothstep(0.05, 0.85, cz);
-            z += 0.022 * pec;
-            let stern = gauss(ax, 0.0, 0.11) * gauss(v, 0.55, 0.24) * smoothstep(0.20, 0.92, cz);
-            z -= 0.005 * stern;
+            z += 0.021 * pec;
+            let stern = gauss(ax, 0.0, 0.10) * gauss(v, 0.55, 0.22) * smoothstep(0.20, 0.92, cz);
+            z -= 0.004 * stern;
 
-            // Slight clavicle ridge across upper chest
-            let clav_ridge = gauss(v, 0.81 - 0.08 * (1.0 - ax), 0.045) * smoothstep(0.15, 0.90, cz);
+            // Subtle clavicle ridge across upper chest
+            let clav_ridge = gauss(v, 0.80 - 0.07 * (1.0 - ax), 0.042) * smoothstep(0.15, 0.90, cz);
             z += 0.005 * clav_ridge;
 
             // Back scapula & graceful thoracic spine hollow
             let scap = gauss2(ax, v, 0.38, 0.62, 0.28, 0.22) * smoothstep(-0.08, -0.85, cz);
-            z -= 0.016 * scap;
-            let spine = gauss(ax, 0.0, 0.10) * smoothstep(-0.18, -0.92, cz);
-            z += 0.009 * spine;
+            z -= 0.015 * scap;
+            let spine = gauss(ax, 0.0, 0.09) * smoothstep(-0.18, -0.92, cz);
+            z += 0.008 * spine;
 
             // Sculpted rounded armhole tuck so deltoid seats tightly into chest
             let arm_d = ((v - 0.64) / 0.22).powi(2) + (cz / 0.48).powi(2);
             let arm_tuck = smoothstep(1.05, 0.50, arm_d) * smoothstep(0.66, 0.96, ax);
-            x -= x.signum() * 0.024 * arm_tuck;
+            x -= x.signum() * 0.018 * arm_tuck;
 
-            // Delicate continuous porcelain panel seams (zero sawtooth diamonds on diagonal lines)
-            let mut seam = 0.0f32;
-            let pec_seam_v = 0.35 + 0.08 * ax;
-            if cz > 0.06 {
-                seam = seam.max(gauss(v, pec_seam_v, 0.024) * 0.50);
-            }
-            seam = seam.max(gauss(ax, 0.0, 0.020) * smoothstep(0.22, 0.92, cz) * 0.52);
-            let clav_seam_v = 0.78 - 0.10 * (1.0 - ax).max(0.0);
-            if cz > -0.18 {
-                seam = seam.max(gauss(v, clav_seam_v, 0.022) * 0.48);
-            }
-            seam = seam.max(gauss(ax, 0.0, 0.020) * smoothstep(-0.18, -0.92, cz) * 0.54);
-            seam = seam.max(gauss(cz.abs(), 0.16, 0.026) * smoothstep(0.05, 0.62, v) * 0.48);
-            seam = seam.max(gauss(v, 0.22 + 0.18 * (1.0 - cz.abs()), 0.022) * smoothstep(0.45, 0.92, ax) * 0.48);
-
-            if seam > 0.08 {
-                x -= sx * 0.0010 * seam;
-                z -= cz * 0.0010 * seam;
-            }
+            // Curved panel seams are evaluated per-pixel in PBR_FS via vLocalPos (zero stipple).
+            let seam = 0.0f32;
             let ao = clamp(
-                1.0 - 0.38 * arm_tuck - 0.24 * seam - 0.14 * stern - 0.12 * spine,
+                1.0 - 0.34 * arm_tuck - 0.12 * stern - 0.10 * spine,
                 0.28,
                 1.0,
             );
@@ -923,15 +884,15 @@ fn build_thorax(m: &mut Mesh) {
     m.ensure_radial_outward(c_start, c_i, Vec3::new(0.0, 0.128, 0.0));
 
     // 3. Recessed concentric machined neck collar ring sitting flush inside trapezius slope
-    m.add_ring_axis(Vec3::new(0.0, 0.236, -0.008), Vec3::Y, 0.049, 0.064, 0.016, 48, MAT_PORCELAIN, 0.92, B_THORAX, 0.14);
-    m.add_ring_axis(Vec3::new(0.0, 0.242, -0.008), Vec3::Y, 0.044, 0.052, 0.014, 48, MAT_TITANIUM_DARK, 0.48, B_THORAX, 0.40);
+    m.add_ring_axis(Vec3::new(0.0, 0.228, -0.008), Vec3::Y, 0.044, 0.058, 0.014, 48, MAT_PORCELAIN, 0.92, B_THORAX, 0.14);
+    m.add_ring_axis(Vec3::new(0.0, 0.233, -0.008), Vec3::Y, 0.040, 0.047, 0.013, 48, MAT_TITANIUM_DARK, 0.48, B_THORAX, 0.40);
 
     // 4. Whisper-thin vertical sternum telemetry slit (monochrome cool white)
     m.add_capsule(
-        Vec3::new(0.0, 0.120, 0.114),
-        Vec3::new(0.0, 0.172, 0.117),
-        0.0014,
-        0.0014,
+        Vec3::new(0.0, 0.120, 0.112),
+        Vec3::new(0.0, 0.168, 0.115),
+        0.0012,
+        0.0012,
         8,
         8,
         MAT_MICRO_LIGHT,
@@ -940,40 +901,41 @@ fn build_thorax(m: &mut Mesh) {
         0.0,
     );
 
-    // 5. Recessed anodized shoulder socket bearings tucked cleanly inside deltoid cap
+    // 5. Sculpted trapezius/clavicle shoulder fairing & recessed anodized shoulder gimbal
     for side in [-1.0f32, 1.0] {
         m.add_ring_axis(
-            Vec3::new(side * 0.144, 0.184, -0.004),
+            Vec3::new(side * 0.132, 0.184, -0.004),
             Vec3::new(side, 0.0, 0.0),
-            0.034,
-            0.044,
+            0.032,
+            0.042,
             0.020,
             40,
             MAT_TITANIUM_DARK,
-            0.48,
+            0.44,
             B_THORAX,
             0.35,
         );
         let clav_b = if side < 0.0 { B_CLAV_L } else { B_CLAV_R };
-        m.add_capsule(
-            Vec3::new(0.0, 0.006, 0.018),
-            Vec3::new(side * 0.126, 0.004, -0.002),
-            0.016,
-            0.023,
-            20,
-            12,
-            MAT_PORCELAIN,
-            0.94,
-            clav_b,
-            0.10,
-        );
+        // Contoured flattened porcelain acromion/clavicle armor plate hugging shoulder line
+        m.add_lofted_shell(24, 16, clav_b, MAT_PORCELAIN, true, true, |th, v| {
+            let sx = th.sin();
+            let cz = th.cos();
+            let span = (v - 0.10) * side * 0.132;
+            let arch_y = 0.018 * (1.0 - v * v) - 0.012 * v;
+            let taper = 1.0 - 0.25 * (v - 0.45).abs();
+            let ry = 0.012 * taper * (0.35 + 0.65 * (v * PI).sin().max(0.0).powf(0.45));
+            let rz = 0.040 * taper * (0.45 + 0.55 * (v * PI).sin().max(0.0).powf(0.45));
+            let z_off = 0.006 * (1.0 - v) - 0.008 * v;
+            let seam = if v < 0.08 || v > 0.92 { 0.45 } else { gauss(cz.abs(), 0.22, 0.08) * 0.28 };
+            (Vec3::new(span, arch_y + sx * ry, z_off + cz * rz), 0.95 - 0.14 * seam, seam)
+        });
         m.add_ellipsoid(
             Vec3::new(side * SHOULDER_FROM_CLAV_X, SHOULDER_FROM_CLAV_Y, SHOULDER_FROM_CLAV_Z),
-            Vec3::new(0.044, 0.044, 0.044),
+            Vec3::new(0.042, 0.042, 0.042),
             28,
             20,
             MAT_TITANIUM_DARK,
-            0.52,
+            0.46,
             clav_b,
             0.28,
         );
@@ -997,33 +959,30 @@ fn build_abdomen_and_pelvis(m: &mut Mesh) {
         });
     }
 
-    // Sleek arched porcelain abdominal chevron plates wrapping cleanly over recessed carbon core
+    // Sleek arched porcelain abdominal chevron plates overlapping smoothly into thorax (zero gap!)
     for &(bone, y_lo, y_hi, w_bot, w_top, d_bot, d_top) in &[
-        (B_AB_LOWER, -0.014f32, 0.086f32, 0.096f32, 0.098f32, 0.076f32, 0.078f32),
-        (B_AB_MID, -0.012f32, 0.096f32, 0.098f32, 0.108f32, 0.078f32, 0.084f32),
+        (B_AB_LOWER, -0.018f32, 0.094f32, 0.094f32, 0.097f32, 0.075f32, 0.077f32),
+        (B_AB_MID, -0.014f32, 0.120f32, 0.097f32, 0.105f32, 0.077f32, 0.082f32),
     ] {
-        m.add_lofted_shell(56, 18, bone, MAT_PORCELAIN, true, true, |th, v| {
+        m.add_lofted_shell(56, 22, bone, MAT_PORCELAIN, true, true, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
             let ax = sx.abs();
-            // Gentle hourglass contour + chevron forward dip (matches image-2/3!)
-            let arch = -0.014 * smoothstep(0.15, 0.90, cz) * (1.0 - smoothstep(0.0, 0.72, ax));
+            // Gentle downward chevron curve matching image-2/3 while keeping top tucked inside thorax
+            let arch = -0.010 * smoothstep(0.15, 0.90, cz) * (1.0 - smoothstep(0.0, 0.72, ax)) * (1.0 - v * 0.85);
             let y = y_lo + v * (y_hi - y_lo) + arch;
             let curve = (v * PI).sin();
             let rx = (w_bot + (w_top - w_bot) * v) * (0.96 + 0.04 * curve);
             let rz = (d_bot + (d_top - d_bot) * v) * (0.95 + 0.05 * curve);
-            // Tuck lateral flanks softly inward so dark carbon obliques read cleanly from 3/4 view
             let obliq_tuck = smoothstep(0.76, 0.98, ax) * smoothstep(0.45, 0.0, cz.abs());
             let x = sx * (rx - 0.014 * obliq_tuck);
             let z = cz * rz;
-            let seam = (gauss(cz.abs(), 0.24, 0.032) * 0.62)
-                .max(gauss(ax, 0.0, 0.028) * 0.56)
-                .max(if v < 0.06 || v > 0.94 { 0.66 } else { 0.0 });
-            (Vec3::new(x, y, z), clamp(0.95 - 0.26 * obliq_tuck - 0.18 * seam, 0.36, 1.0), seam)
+            let seam = if v < 0.04 || v > 0.96 { 0.65 } else { 0.0 };
+            (Vec3::new(x, y, z), clamp(0.95 - 0.24 * obliq_tuck - 0.12 * seam, 0.36, 1.0), seam)
         });
     }
 
-    // Athletic V-cut porcelain pelvis wrapping gracefully around dark hip balls (image-2.png & image-3.png!)
+    // Athletic V-cut porcelain pelvis with sleek tucked iliac crest (zero flaring hip horns!)
     let p_start = m.vertex_count();
     let p_i = m.indices.len();
     let nu = 64usize;
@@ -1037,31 +996,29 @@ fn build_abdomen_and_pelvis(m: &mut Mesh) {
             let cz = th.cos();
             let ax = sx.abs();
 
-            // High-cut diagonal iliac crest upward on the sides + sweeping groin arch around hip sockets!
-            let side_lift = smoothstep(0.25, 0.95, ax) * (1.0 - smoothstep(0.45, 0.95, cz.abs()));
-            let groin_lift = 0.072 * side_lift * (1.0 - v).powf(1.3);
-            let iliac_rise = 0.022 * side_lift * v;
-            let y = -0.096 + v * 0.172 + groin_lift + iliac_rise;
+            // High-cut diagonal groin arch around hip sockets + subtle iliac rise matching waist
+            let side_lift = smoothstep(0.28, 0.94, ax) * (1.0 - smoothstep(0.48, 0.95, cz.abs()));
+            let groin_lift = 0.064 * side_lift * (1.0 - v).powf(1.35);
+            let iliac_rise = 0.014 * side_lift * v;
+            let y = -0.094 + v * 0.172 + groin_lift + iliac_rise;
 
-            // Smooth tapered anatomical hip width (NO flat bucket!)
-            let w = 0.044 + 0.092 * smoothstep(0.0, 0.72, v) - 0.012 * smoothstep(0.88, 1.0, v);
-            let d = 0.056 + 0.036 * smoothstep(0.0, 0.62, v) - 0.010 * smoothstep(0.86, 1.0, v);
+            // Sleek athletic width matching waist (0.100 top -> 0.114 hip -> 0.042 inner groin)
+            let w = 0.042 + 0.072 * smoothstep(0.0, 0.66, v) - 0.014 * smoothstep(0.84, 1.0, v);
+            let d = 0.056 + 0.032 * smoothstep(0.0, 0.60, v) - 0.010 * smoothstep(0.84, 1.0, v);
             let mut x = sx * w;
             let mut z = cz * d;
 
             // Graceful sculpted gluteal contour on rear
             let glute = gauss2(ax, v, 0.42, 0.46, 0.34, 0.28) * smoothstep(-0.08, -0.88, cz);
-            z -= 0.022 * glute;
+            z -= 0.020 * glute;
 
             // Subtle inward socket tuck flanking each hip gimbal
             let hip_d = ((v - 0.34) / 0.28).powi(2) + (cz / 0.56).powi(2);
             let hip_tuck = smoothstep(1.0, 0.55, hip_d) * smoothstep(0.62, 0.94, ax);
-            x -= x.signum() * 0.018 * hip_tuck;
+            x -= x.signum() * 0.016 * hip_tuck;
 
-            let seam = (gauss(v, 0.76, 0.012) * 0.58)
-                .max(gauss(ax, 0.0, 0.012) * 0.52)
-                .max(gauss(cz.abs(), 0.14, 0.016) * 0.50);
-            let ao = clamp(1.0 - 0.34 * hip_tuck - 0.20 * seam, 0.32, 1.0);
+            let seam = 0.0f32;
+            let ao = clamp(1.0 - 0.32 * hip_tuck, 0.32, 1.0);
             m.push_vert(Vec3::new(x, y, z), Vec3::Y, u, v, MAT_PORCELAIN, ao, B_PELVIS, seam);
         }
     }
@@ -1182,15 +1139,18 @@ fn build_arms(m: &mut Mesh) {
             0.0,
         );
 
-        // Sculpted curved lateral porcelain cuff hugging the brushed silver bicep (no floating egg!)
-        m.add_lofted_shell(24, 16, b_up, MAT_PORCELAIN, true, true, |th, v| {
-            let y = -0.092 - v * 0.140;
-            let r_base = 0.0365 - 0.005 * v + 0.003 * (v * PI).sin();
-            let ang = th;
-            // Wrap tightly around lateral/posterior 200-deg arc -> recessed satin inner arm visible
-            let x = side * (0.004 + (0.012 + r_base * 0.85) * ang.cos().max(-0.45));
-            let z = r_base * 0.88 * ang.sin();
-            let seam = if v < 0.08 || v > 0.92 { 0.55 } else { 0.0 };
+        // Sleek curved wrap-around porcelain bicep sleeve hugging the satin upper arm cylinder
+        m.add_lofted_shell(32, 18, b_up, MAT_PORCELAIN, true, true, |th, v| {
+            let y = -0.094 - v * 0.136;
+            let taper_end = (v * PI).sin().max(0.0).powf(0.32);
+            let r_inner = 0.0328 - 0.0055 * v + 0.0036 * (v * PI).sin();
+            let half_t = 0.0028 * taper_end + 0.0008;
+            let r = (r_inner + half_t) + th.sin() * half_t;
+            // Smooth closed 216-deg crescent wrapping tightly around lateral/rear outer bicep
+            let arc = th.cos() * 0.60 * PI;
+            let x = side * (r * arc.cos() + 0.002);
+            let z = r * arc.sin() * 0.96;
+            let seam = if v < 0.07 || v > 0.93 { 0.68 } else { gauss(th.sin().abs(), 0.0, 0.16) * 0.58 };
             (Vec3::new(x, y, z), 0.94 - 0.14 * seam, seam)
         });
 
@@ -1293,29 +1253,30 @@ fn build_legs(m: &mut Mesh) {
             0.14,
         );
 
-        // Contoured athletic porcelain thigh shell (oblique top lip curves UP onto outer hip!)
-        m.add_lofted_shell(56, 32, b_th, MAT_PORCELAIN, true, true, |th, v| {
+        // Contoured athletic porcelain thigh shell with rounded femoral dome meeting hip gimbal cleanly
+        m.add_lofted_shell(56, 36, b_th, MAT_PORCELAIN, true, true, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
             let outer = (sx * side).max(0.0);
-            let y_top = -0.014 + 0.042 * outer * (1.0 - smoothstep(0.55, 1.0, cz.abs()));
-            let y_bot = -THIGH_LEN + 0.020;
+            let y_top = -0.008 + 0.036 * outer * (1.0 - smoothstep(0.55, 1.0, cz.abs()));
+            let y_bot = -THIGH_LEN + 0.022;
             let y = y_top + v * (y_bot - y_top);
 
+            // Smooth anatomical rounding into hip dome (eliminates flat horizontal cylinder top!)
+            let hip_dome = smoothstep(0.0, 0.18, v).powf(0.58);
+            let knee_tuck = 1.0 - 0.12 * smoothstep(0.86, 1.0, v);
             let taper = 1.0 - 0.36 * v;
             let quad_swell = 0.016 * gauss(v, 0.38, 0.28) * smoothstep(-0.1, 0.90, cz);
             let ham_swell = 0.011 * gauss(v, 0.42, 0.28) * smoothstep(0.0, -0.90, cz);
-            let rx = 0.074 * taper + 0.012 * (v * PI).sin();
-            let rz = 0.078 * taper + quad_swell + ham_swell;
+            let rx = (0.072 * taper + 0.012 * (v * PI).sin()) * (0.48 + 0.52 * hip_dome) * knee_tuck;
+            let rz = (0.076 * taper + quad_swell + ham_swell) * (0.50 + 0.50 * hip_dome) * knee_tuck;
             let z_off = 0.008 * smoothstep(0.0, 0.55, v) - 0.004;
-            let x_off = side * 0.008 * (1.0 - v);
+            let x_off = side * 0.006 * (1.0 - v);
 
-            let seam = (gauss(cz.abs(), 0.08, 0.028) * 0.65)
-                .max(gauss(v, 0.20 + 0.09 * cz, 0.010) * 0.68)
-                .max(gauss(v, 0.86, 0.012) * 0.58);
+            let seam = 0.0f32;
             (
                 Vec3::new(sx * rx + x_off, y, cz * rz + z_off),
-                clamp(0.95 - 0.16 * seam, 0.40, 1.0),
+                clamp(0.95 - 0.08 * (1.0 - hip_dome), 0.40, 1.0),
                 seam,
             )
         });
@@ -1361,25 +1322,24 @@ fn build_legs(m: &mut Mesh) {
             0.10,
         );
 
-        // Sculpted shin & athletic calf gastrocnemius swell
+        // Sculpted shin & athletic calf gastrocnemius swell with smooth top/ankle rounding
         m.add_lathe(Vec3::ZERO, 32, 18, b_sh, MAT_TITANIUM_DARK, |t| {
-            (0.040 - 0.012 * t, -0.010 - t * (SHIN_LEN - 0.010), 0.56, 0.22)
+            (0.038 - 0.012 * t, -0.010 - t * (SHIN_LEN - 0.010), 0.56, 0.22)
         });
         m.add_lofted_shell(52, 32, b_sh, MAT_PORCELAIN, true, true, |th, v| {
             let sx = th.sin();
             let cz = th.cos();
-            let y = -0.014 - v * (SHIN_LEN - 0.036);
+            let y = -0.014 - v * (SHIN_LEN - 0.034);
+            let top_round = 0.72 + 0.28 * smoothstep(0.0, 0.12, v).powf(0.6);
             let calf = gauss(v, 0.28, 0.23) * smoothstep(0.05, -0.88, cz);
             let shin_crest = gauss(sx.abs(), 0.0, 0.26) * smoothstep(0.15, 0.90, cz);
-            let rx = 0.054 - 0.018 * v + 0.012 * calf;
-            let rz = 0.054 - 0.018 * v + 0.026 * calf + 0.005 * shin_crest;
+            let rx = (0.053 - 0.018 * v + 0.012 * calf) * top_round;
+            let rz = (0.053 - 0.018 * v + 0.026 * calf + 0.005 * shin_crest) * top_round;
             let z_shift = -0.016 * calf + 0.006 * (1.0 - v);
-            let seam = (gauss(cz.abs(), 0.10, 0.030) * 0.58)
-                .max(gauss(v, 0.80, 0.012) * 0.56)
-                .max(gauss(sx.abs(), 0.0, 0.024) * smoothstep(-0.2, -0.9, cz) * 0.48);
+            let seam = 0.0f32;
             (
                 Vec3::new(sx * rx, y, cz * rz + z_shift),
-                clamp(0.95 - 0.16 * seam, 0.38, 1.0),
+                0.95,
                 seam,
             )
         });

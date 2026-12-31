@@ -70,9 +70,9 @@ const SPECS = [
 ];
 
 const CAM_PRESETS = {
-  full: { yaw: 0.0, pitch: 0.04, dist: 3.16, targetY: 0.87, fov: 35 },
-  bust: { yaw: 0.14, pitch: 0.04, dist: 0.90, targetY: 1.54, fov: 30 },
-  profile: { yaw: -1.52, pitch: 0.01, dist: 0.44, targetY: 1.612, fov: 30 },
+  full: { yaw: 0.0, pitch: 0.04, dist: 3.12, targetY: 0.86, fov: 35 },
+  bust: { yaw: 0.14, pitch: 0.04, dist: 0.88, targetY: 1.52, fov: 30 },
+  profile: { yaw: -1.52, pitch: 0.01, dist: 0.42, targetY: 1.592, fov: 30 },
 };
 
 const params = new URLSearchParams(window.location.search);
@@ -213,7 +213,7 @@ async function boot() {
     camGoal.dist = Math.max(0.42, Math.min(4.8, camGoal.dist + e.deltaY * 0.0018));
     // Gently lift camera target toward head as user zooms right in!
     const t = Math.max(0, Math.min(1, (2.2 - camGoal.dist) / 1.7));
-    camGoal.targetY = 0.90 + t * 0.715;
+    camGoal.targetY = 0.86 + t * 0.732;
   }, { passive: false });
 
   window.addEventListener("keydown", (e) => {
