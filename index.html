@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SERAPH-01 — Kinematic Study</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="scene" aria-label="Interactive porcelain humanoid sculpture"></canvas>
+
+  <!-- Subtle optical sightline SVG projected live from Rust eye coordinates to hovered menu item -->
+  <svg id="sightline" class="sightline" aria-hidden="true">
+    <line id="sight-ray" x1="0" y1="0" x2="0" y2="0" />
+    <circle id="sight-origin" cx="0" cy="0" r="3" />
+    <circle id="sight-ring" cx="0" cy="0" r="10" />
+  </svg>
+
+  <!-- Ultra-restrained lab-in-heaven monochrome chrome: ZERO slop, pure architectural typography -->
+  <header class="lab-header">
+    <div class="lab-id">
+      <span class="id-mark">S—01</span>
+      <span class="id-sub">SERAPH</span>
+    </div>
+    <nav class="cam-presets" aria-label="Camera views">
+      <button type="button" data-cam="full" class="is-active">FULL</button>
+      <button type="button" data-cam="bust">BUST</button>
+      <button type="button" data-cam="profile">PROFILE</button>
+    </nav>
+  </header>
+
+  <!-- 3 Menu Items — LEFT -->
+  <nav class="menu-rail menu-left" aria-label="Primary systems left">
+    <button type="button" class="menu-item" data-idx="0" data-key="architecture">
+      <span class="item-index">01</span>
+      <span class="item-label">Architecture</span>
+      <span class="item-meta">64-bone rig · ceramic shell</span>
+    </button>
+    <button type="button" class="menu-item" data-idx="1" data-key="perception">
+      <span class="item-index">02</span>
+      <span class="item-label">Perception</span>
+      <span class="item-meta">Saccadic gaze · rotary gyro</span>
+    </button>
+    <button type="button" class="menu-item" data-idx="2" data-key="kinematics">
+      <span class="item-index">03</span>
+      <span class="item-label">Kinematics</span>
+      <span class="item-meta">Dual hydraulic · 2-bone IK</span>
+    </button>
+  </nav>
+
+  <!-- 3 Menu Items — RIGHT -->
+  <nav class="menu-rail menu-right" aria-label="Primary systems right">
+    <button type="button" class="menu-item" data-idx="3" data-key="telemetry">
+      <span class="item-index">04</span>
+      <span class="item-label">Telemetry</span>
+      <span class="item-meta">Zero-copy Rust · WebAssembly</span>
+    </button>
+    <button type="button" class="menu-item" data-idx="4" data-key="material">
+      <span class="item-index">05</span>
+      <span class="item-label">Material</span>
+      <span class="item-meta">Clearcoat porcelain · titanium</span>
+    </button>
+    <button type="button" class="menu-item" data-idx="5" data-key="synthesis">
+      <span class="item-index">06</span>
+      <span class="item-label">Synthesis</span>
+      <span class="item-meta">Monochrome optical studio</span>
+    </button>
+  </nav>
+
+  <!-- Subtle bottom status line driven by live Rust telemetry -->
+  <footer class="lab-footer">
+    <span id="status-readout">IDLE · DRAG TO ORBIT · SCROLL TO INSPECT</span>
+    <span id="perf-readout">—</span>
+  </footer>
+
+  <!-- Minimal hairline specification drawer on click -->
+  <aside id="spec-drawer" class="spec-drawer" aria-hidden="true">
+    <button type="button" id="spec-close" class="spec-close" aria-label="Close panel">CLOSE</button>
+    <div id="spec-index" class="spec-index">01</div>
+    <h2 id="spec-title" class="spec-title">Architecture</h2>
+    <p id="spec-body" class="spec-body"></p>
+    <dl id="spec-metrics" class="spec-metrics"></dl>
+  </aside>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
