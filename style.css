@@ -399,6 +399,11 @@ body.has-hover .menu-item:not(.is-hovered) {
   .item-meta { display: none; }
 }
 
+/* Upright phones: the figure fills the width, so the words stand beside its legs. */
+@media (max-aspect-ratio: 2/3) {
+  .menu-rail { top: auto; bottom: 7.5vh; gap: 4.3vh; transform: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .menu-item,
   .menu-item::before,

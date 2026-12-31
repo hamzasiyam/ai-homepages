@@ -4,9 +4,9 @@ const SPECS = [
   {
     index: "01",
     title: "Architecture",
-    body: "Seventy-six rigid bone frames carry sculpted porcelain-ceramic plates directly over an anodized titanium endoskeleton. Zero skinning stretch preserves machined bevels and hairline seams at every angle.",
+    body: "Sixty-six bone frames carry full, rounded ceramic shells over a matte black core. Every shell ends in a rolled edge, so each panel gap is real geometry. Only the black sleeves of the neck and waist flex.",
     metrics: [
-      ["Rig Hierarchy", "76 Rigid Bones"],
+      ["Rig Hierarchy", "66 Bone Frames"],
       ["Hand Articulation", "5 Fingers x 3 Phalanges"],
       ["Shell Material", "Clearcoat Ceramic"],
       ["Build Runtime", "Zero-Dependency Rust"],
@@ -15,21 +15,21 @@ const SPECS = [
   {
     index: "02",
     title: "Perception",
-    body: "Hovering triggers an authentic vestibulo-ocular sequence: optical globes dart first with micro-saccades, eyelids track pitch, iris rings dilate, and counter-rotating ear gyro drums acquire damping lock.",
+    body: "Hovering triggers an authentic vestibulo-ocular sequence: two lights behind the black visor wake, blink, and dart ahead with micro-saccades, then hold the target while the helmet turns in to meet it.",
     metrics: [
       ["Eye Lead Omega", "26.0 rad/s"],
       ["Blink Cadence", "2.6 - 6.4 s"],
-      ["Ear Hub Actuators", "2x Counter-Rotating"],
-      ["Iris Modulation", "Live Aperture Ring"],
+      ["Visor", "Smoked Black Glass"],
+      ["Light Aperture", "45% Rest / 100% Lock"],
     ],
   },
   {
     index: "03",
     title: "Kinematics",
-    body: "Dual front cervical pistons and waist oblique dampers extend live between exact world-space anchor points every frame. Analytical two-bone leg inverse kinematics keeps both toe caps planted while the free heel peels up through each weight shift.",
+    body: "Each gaze runs down the body: helmet, neck, chest, hips. The neck and waist sleeves blend along four bones each, so they twist without a crease. Analytical two-bone leg inverse kinematics keeps both toe caps planted while the free heel peels up through each weight shift.",
     metrics: [
-      ["Cervical Chain", "C1 - C7 Distributed"],
-      ["Active Pistons", "4 Neck / 4 Waist"],
+      ["Neck and Waist", "4-Bone Sleeves"],
+      ["Kneecaps", "Half-Flexion Split"],
       ["Ground Lock", "2-Bone Analytical IK"],
       ["Solver Method", "Sub-Stepped Springs"],
     ],
@@ -42,17 +42,17 @@ const SPECS = [
       ["Core Binary", "Rust -> wasm32"],
       ["External Crates", "None"],
       ["Memory Transfer", "Zero-Copy Float32"],
-      ["Bone Buffer", "4.75 KB Uniform Block"],
+      ["Bone Buffer", "4.13 KB Uniform Block"],
     ],
   },
   {
     index: "05",
     title: "Material",
-    body: "Cook-Torrance GGX shading pairs a satin ceramic base with a sharp clearcoat glaze, brushed anisotropic inner steel, twill-woven carbon neck sleeves, and deliberate negative-fill studio reflections.",
+    body: "Cook-Torrance GGX shading pairs satin white shells with a thin clearcoat. The visor and the polished black joints mirror a hall of tall arched windows, while matte black sleeves absorb the light between them.",
     metrics: [
-      ["Shadow Map", "2048 px Vogel PCF"],
+      ["Shadow Map", "1024 px Soft PCF"],
       ["Reflection", "Analytical Studio IBL"],
-      ["Floor Optics", "Planar Fresnel Mirror"],
+      ["Floor Optics", "Stencil Planar Mirror"],
       ["Tone Mapping", "Monochrome ACES"],
     ],
   },
@@ -63,7 +63,7 @@ const SPECS = [
     metrics: [
       ["Palette", "Monochrome Lab"],
       ["Navigation", "3 Left / 3 Right"],
-      ["Post-Processing", "HDR Bloom + Film Grain"],
+      ["Post-Processing", "Soft Bloom + Film Grain"],
       ["Frame Control", "Orbit & Zoom"],
     ],
   },
@@ -71,8 +71,8 @@ const SPECS = [
 
 const CAM_PRESETS = {
   full: { yaw: 0.0, pitch: 0.04, dist: 3.12, targetY: 0.86, fov: 35 },
-  bust: { yaw: 0.14, pitch: 0.04, dist: 0.88, targetY: 1.52, fov: 30 },
-  profile: { yaw: -1.52, pitch: 0.01, dist: 0.42, targetY: 1.592, fov: 30 },
+  bust: { yaw: 0.42, pitch: 0.03, dist: 1.10, targetY: 1.47, fov: 30 },
+  profile: { yaw: -0.95, pitch: 0.02, dist: 0.66, targetY: 1.55, fov: 30 },
 };
 
 const params = new URLSearchParams(window.location.search);
@@ -109,7 +109,7 @@ async function boot() {
   const verts = new Float32Array(memBuf(), ex.engine_verts_ptr(eng), ex.engine_verts_len(eng));
   const indices = new Uint32Array(memBuf(), ex.engine_indices_ptr(eng), ex.engine_indices_len(eng));
   const bones = () => new Float32Array(memBuf(), ex.engine_bones_ptr(eng), ex.engine_bone_count() * 16);
-  const hud = () => new Float32Array(memBuf(), ex.engine_hud_ptr(eng), 12);
+  const hud = () => new Float32Array(memBuf(), ex.engine_hud_ptr(eng), 10);
 
   const renderer = new HumanoidRenderer(canvas, verts, indices);
   perfEl.textContent = `${(verts.length / 12 / 1000).toFixed(1)}K vertices, ${(indices.length / 3 / 1000).toFixed(1)}K triangles`;
@@ -217,7 +217,7 @@ async function boot() {
     camGoal.dist = Math.max(0.42, Math.min(4.8, camGoal.dist + e.deltaY * 0.0018));
     // Gently lift camera target toward head as user zooms right in!
     const t = Math.max(0, Math.min(1, (2.2 - camGoal.dist) / 1.7));
-    camGoal.targetY = 0.86 + t * 0.732;
+    camGoal.targetY = 0.86 + t * 0.69;
   }, { passive: false });
 
   window.addEventListener("keydown", (e) => {

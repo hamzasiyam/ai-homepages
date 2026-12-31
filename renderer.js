@@ -1,18 +1,29 @@
 // Zero-copy WebGL2 PBR renderer for the monochrome "lab in heaven" humanoid sculpture.
 // Pipeline:
-//   1. 2048x2048 directional soft shadow depth pass (16-tap Vogel disk PCF)
-//   2. Planar mirrored floor reflection pass (Fresnel grazing fade across alabaster floor)
-//   3. Main HDR PBR pass (Cook-Torrance GGX, clearcoat porcelain, studio softbox IBL with
-//      negative-fill contrast bands, brushed satin aluminum, carbon twill weave, etched floor)
-//   4. Monochrome ACES Filmic post pass (soft optical iris/slit bloom + fine anti-banding grain)
+//   1. 1024x1024 directional shadow depth pass, read back with soft 16-tap filters
+//   2. Scene, 4x multisampled: backdrop, an etched floor that dissolves into it, the mirrored
+//      figure, then the figure (Cook-Torrance GGX with a clearcoat; white shells reflect a studio
+//      softbox, black parts a hall of arched windows; panel lines and print are drawn per pixel)
+//   3. Monochrome ACES Filmic post pass (soft bloom on the brightest lights + anti-banding grain)
 
 const MAT4_TMP = new Float32Array(16);
 
-// Must equal MAX_BONES in rust/anatomy.rs. The palette lives in a std140 uniform block: 76 mat4
-// would need 304 default-block vectors, past the WebGL2 minimum of 256 that some GPUs stop at.
-export const BONE_COUNT = 76;
+// Must equal MAX_BONES in rust/anatomy.rs. The palette lives in a std140 uniform block: 66 mat4
+// would need 264 default-block vectors, past the WebGL2 minimum of 256 that some GPUs stop at.
+export const BONE_COUNT = 66;
 const BONES_BLOCK = `layout(std140) uniform Bones { mat4 uBones[${BONE_COUNT}]; };`;
-const BONE_MAX = `${BONE_COUNT - 1}.0`;
+// The neck and waist sleeves store a fraction: they blend bone b into bone b + 1.
+const BONE_AT = `mat4 boneAt(float bone) {
+  int b = int(bone);
+  float w = bone - float(b);
+  return w > 0.0 ? uBones[b] * (1.0 - w) + uBones[b + 1] * w : uBones[b];
+}`;
+
+// The scene is stored in 10 bits per channel under an invertible tone curve. Multisampling then
+// averages what the eye sees, so black limbs keep clean edges against the white hall, and the
+// format needs no extension.
+const ENCODE = `vec3 encode(vec3 c) { return sqrt(c / (1.0 + c)); }`;
+const DECODE = `vec3 decode(vec3 e) { return e * e / max(1.0 - e * e, 1e-3); }`;
 
 export function mat4Perspective(out, fovY, aspect, near, far) {
   const f = 1.0 / Math.tan(fovY * 0.5);
@@ -86,28 +97,17 @@ export function projectPoint(vp, p, w, h) {
 const SHADOW_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
-layout(location = 3) in float aMat;
 layout(location = 5) in float aBone;
 uniform mat4 uLightVP;
 ${BONES_BLOCK}
-out float vMat;
+${BONE_AT}
 void main() {
-  int b = int(clamp(aBone + 0.5, 0.0, ${BONE_MAX}));
-  vec4 wp = uBones[b] * vec4(aPos, 1.0);
-  vMat = aMat;
-  if (aMat > 7.5) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // Floor does not cast shadows on itself
-    return;
-  }
-  gl_Position = uLightVP * wp;
+  gl_Position = uLightVP * (boneAt(aBone) * vec4(aPos, 1.0));
 }`;
 
 const SHADOW_FS = `#version 300 es
 precision mediump float;
-in float vMat;
-void main() {
-  if (vMat > 7.5) discard;
-}`;
+void main() {}`;
 
 const SKY_VS = `#version 300 es
 precision highp float;
@@ -125,6 +125,7 @@ uniform vec2 uResolution;
 uniform vec3 uCamPos;
 uniform float uTime;
 out vec4 outColor;
+${ENCODE}
 
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
@@ -146,7 +147,7 @@ void main() {
   float pillar = exp(-pa.x * pa.x * 2.2) * smoothstep(-0.75, 0.30, p.y);
   bg += vec3(0.042) * pillar;
 
-  outColor = vec4(bg, 1.0);
+  outColor = vec4(encode(bg), 1.0);
 }`;
 
 const PBR_VS = `#version 300 es
@@ -162,10 +163,13 @@ layout(location = 6) in float aSeam;
 uniform mat4 uVP;
 uniform mat4 uLightVP;
 ${BONES_BLOCK}
+${BONE_AT}
 uniform float uMirror; // 1.0 = normal, -1.0 = planar floor reflection
 
 out vec3 vWorldPos;
-out vec3 vWorldN;
+// Centroid: at a silhouette the pixel centre misses the triangle, and a normal read there prints
+// bright dots along thin rims.
+centroid out vec3 vWorldN;
 out vec3 vLocalPos;
 out vec2 vUv;
 out float vMat;
@@ -175,8 +179,7 @@ out float vBone;
 out vec4 vLightPos;
 
 void main() {
-  int b = int(clamp(aBone + 0.5, 0.0, ${BONE_MAX}));
-  mat4 M = uBones[b];
+  mat4 M = boneAt(aBone);
   vec4 wp = M * vec4(aPos, 1.0);
   // Inverse-transpose approximated cleanly via normalized 3x3 for mostly rigid bones
   vec3 wn = normalize(mat3(M) * aNormal);
@@ -202,7 +205,7 @@ const PBR_FS = `#version 300 es
 precision highp float;
 
 in vec3 vWorldPos;
-in vec3 vWorldN;
+centroid in vec3 vWorldN;
 in vec3 vLocalPos;
 in vec2 vUv;
 in float vMat;
@@ -214,13 +217,14 @@ in vec4 vLightPos;
 uniform vec3 uCamPos;
 uniform float uTime;
 uniform float uMirror;
-uniform float uIrisAperture;
 uniform float uTelemetryPulse;
+${BONES_BLOCK}
 uniform vec2 uFootL;
 uniform vec2 uFootR;
 uniform highp sampler2DShadow uShadowMap;
 
 out vec4 outColor;
+${ENCODE}
 
 const float PI = 3.14159265359;
 
@@ -276,6 +280,25 @@ vec3 studioEnv(vec3 R, float rough) {
   return col;
 }
 
+// The hall as polished black sees it: tall arched windows down both sides, an oculus overhead,
+// and a pale floor. Dark in between, so the glass stays black. blur softens the edges, in radians.
+vec3 hallEnv(vec3 r, float blur) {
+  float az = abs(atan(r.x, r.z));
+  float el = asin(clamp(r.y, -1.0, 1.0));
+  float col = 0.05 + 0.30 * smoothstep(0.05, -0.80, el) + 0.22 * smoothstep(0.3, 1.4, el);
+
+  // Windows 0.74 rad apart, the first pair at +-52 degrees: the middle of the visor stays clear.
+  float x = mod(az - 0.54, 0.74) - 0.37;
+  float d = el > 0.62 ? length(vec2(x, el - 0.62)) - 0.15 : max(abs(x) - 0.15, -0.06 - el);
+  float win = smoothstep(blur, -blur, d) * smoothstep(0.50, 0.60, az);
+  float bars = min(abs(x), abs(mod(el + 0.02, 0.24) - 0.12));
+  win *= mix(1.0, smoothstep(0.004, 0.012 + blur, bars), exp(-blur * 14.0));
+  col += 4.2 * win * smoothstep(-0.10, 0.55, el);
+
+  float oculus = smoothstep(0.24 + blur, 0.24 - blur, 1.5708 - el);
+  return vec3(col + 2.6 * oculus);
+}
+
 float DistributionGGX(float NdotH, float rough) {
   float a = rough * rough;
   float a2 = a * a;
@@ -289,28 +312,38 @@ float GeometrySchlick(float NdotX, float rough) {
   return NdotX / max(NdotX * (1.0 - k) + k, 1e-5);
 }
 
-vec3 fresnelSchlickRough(float cosT, vec3 F0, float rough) {
-  return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
+// f90 = reflectance at grazing angles. Black parts stay low, or the white hall turns them silver.
+vec3 fresnelSchlickRough(float cosT, vec3 F0, float f90, float rough) {
+  return F0 + (max(vec3(f90 * (1.0 - rough)), F0) - F0) * pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
 }
 
-// 16-tap Vogel disk PCF soft shadow sampling
-float sampleShadow(vec4 lightPos, float NdotL) {
-  vec3 proj = lightPos.xyz / lightPos.w;
-  proj = proj * 0.5 + 0.5;
-  if (proj.x < 0.002 || proj.x > 0.998 || proj.y < 0.002 || proj.y > 0.998 || proj.z > 0.999) {
-    return 1.0;
-  }
-  float bias = max(0.0016 * (1.0 - NdotL), 0.00055);
-  vec2 texel = vec2(1.0 / 2048.0) * 2.4;
+// Key light on the figure: a tent over 8x8 shadow texels (2.6 mm each) in 16 taps. Each tap stands
+// for two neighbours by their weights, so the edge shows no texel steps.
+float shadowOnFigure(vec3 p, float NdotL) {
+  float z = p.z - max(0.0044 * (1.0 - NdotL), 0.0015);
+  vec2 at = p.xy * 1024.0 - 0.5;
+  vec2 f = fract(at);
   float sum = 0.0;
-  float golden = 2.3999632;
+  for (int i = 0; i < 16; i++) {
+    vec2 o = vec2(i & 3, i >> 2) * 2.0 - 3.0;
+    vec2 a = 4.0 - abs(o - f);
+    vec2 b = 4.0 - abs(o + 1.0 - f);
+    vec2 w = a + b;
+    sum += w.x * w.y * texture(uShadowMap, vec3((at - f + o + b / w + 0.5) / 1024.0, z));
+  }
+  return sum / 256.0;
+}
+
+// Key light on the floor: a Vogel disk of spread texels, turned per pixel. Fine grain, not bands.
+float shadowOnFloor(vec3 p, float spread) {
+  if (max(abs(p.x - 0.5), abs(p.y - 0.5)) > 0.498 || p.z > 0.999) return 1.0;
+  float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float sum = 0.0;
   for (int i = 0; i < 16; i++) {
     float fi = float(i) + 0.5;
-    float rad = sqrt(fi / 16.0);
-    float ang = fi * golden;
-    vec2 off = vec2(cos(ang), sin(ang)) * rad * texel;
-    // Hardware bilinear depth compare per tap: no shadow-texel stair-steps on grazing faces.
-    sum += texture(uShadowMap, vec3(proj.xy + off, proj.z - bias));
+    float ang = fi * 2.3999632 + turn;
+    vec2 off = vec2(cos(ang), sin(ang)) * sqrt(fi / 16.0) * spread / 1024.0;
+    sum += texture(uShadowMap, vec3(p.xy + off, p.z - 0.00055 * spread));
   }
   return sum / 16.0;
 }
@@ -321,100 +354,112 @@ float panelLine(float d, float halfW, float aa) {
   return 1.0 - smoothstep(halfW - w, halfW + w, abs(d));
 }
 
-// Analytical porcelain armor joinery matching the reference studies at infinite resolution.
-float evalPanelSeam(vec3 p, float boneF, float aa) {
-  int b = int(clamp(boneF + 0.5, 0.0, ${BONE_MAX}));
-  float ax = abs(p.x);
-  float s = 0.0;
+// Rounded box outline: distance from q to a box of half size b with corner radius r.
+float boxLine(vec2 q, vec2 b, float r) {
+  vec2 d = abs(q) - b + r;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
 
+float segLine(vec2 q, vec2 a, vec2 b) {
+  vec2 d = b - a;
+  return length(q - a - d * clamp(dot(q - a, d) / dot(d, d), 0.0, 1.0));
+}
+
+// Upper hook of an S around the origin: a circle open to the lower right.
+float hookLine(vec2 q) {
+  float a = atan(q.y, q.x);
+  return a > 0.45 || a < -1.5708
+    ? abs(length(q) - 0.25)
+    : min(length(q - vec2(0.225, 0.109)), length(q + vec2(0.0, 0.25)));
+}
+
+// The figure's own mark, "S.01", as strokes. p is in cap heights from its lower left corner.
+float markLine(vec2 p) {
+  float d = length(p - vec2(0.86, 0.03));
+  d = min(d, min(hookLine(p - vec2(0.28, 0.75)), hookLine(vec2(0.28, 0.25) - p)));
+  d = min(d, abs(length(vec2(p.x - 1.42, max(abs(p.y - 0.5) - 0.25, 0.0))) - 0.25));
+  d = min(d, segLine(p, vec2(2.12, 0.0), vec2(2.12, 1.0)));
+  return min(d, segLine(p, vec2(2.12, 1.0), vec2(1.93, 0.82)));
+}
+
+// Panel lines (x: cut into the shell) and print, lenses, and screws (y: flush and black), drawn per
+// pixel in bone-local coordinates. aa = size of a pixel there.
+vec2 evalPanels(vec3 p, float boneF, float aa) {
+  int b = int(boneF + 0.5);
+  float ax = abs(p.x);
+  float cut = 1.0;  // distance to the nearest line
+  float ink = 1.0;  // distance to the nearest printed or inset shape
+  float print = 1.0;
   if (b == 7) {
-    // Head: clean cranial dome arch, temple/cheek plate, mandibular plate, rear mastoid line
-    float earR = length(vec2(p.y - 0.098, p.z + 0.014));
-    float outEar = smoothstep(0.041, 0.044, earR);
-    float browY = 0.168 - 0.025 * clamp(ax / 0.068, 0.0, 1.05);
-    s = max(s, panelLine(p.y - browY, 0.00050, aa) * smoothstep(-0.048, -0.008, p.z) * outEar);
-    if (p.y > 0.156 && p.z > -0.088 && p.z < 0.068) {
-      s = max(s, panelLine(ax, 0.00046, aa) * smoothstep(0.156, 0.172, p.y));
-    }
-    if (ax > 0.024 && p.z > -0.018 && p.z < 0.056) {
-      float jawY = 0.072 - (p.z - 0.020) * 0.62;
-      s = max(s, panelLine(p.y - jawY, 0.00050, aa) * smoothstep(0.024, 0.032, ax) * smoothstep(0.056, 0.046, p.z) * outEar);
-      float cheekY = 0.098 - (0.050 - p.z) * 0.18;
-      s = max(s, panelLine(p.y - cheekY, 0.00046, aa) * smoothstep(0.034, 0.044, ax) * smoothstep(0.056, 0.046, p.z) * outEar);
-    }
-    // Mouth parting line: crisp analytic curve over the soft lip volumes, fading at the corners
-    if (p.z > 0.05 && ax < 0.025) {
-      float mouthY = 0.0430 - 0.0011 * (ax / 0.022) * (ax / 0.022);
-      s = max(s, panelLine(p.y - mouthY, 0.00030, aa) * smoothstep(0.025, 0.015, ax));
-    }
-    if (p.z < -0.022) {
-      float occY = 0.128 + (p.z + 0.022) * 0.34;
-      s = max(s, panelLine(p.y - occY, 0.00050, aa) * smoothstep(-0.022, -0.036, p.z) * outEar);
-      s = max(s, panelLine(ax - 0.030, 0.00046, aa) * smoothstep(0.052, 0.068, p.y) * smoothstep(0.152, 0.136, p.y));
-    }
+    // Helmet side: mark, and two pin holes near the jaw.
+    print = 0.0105 * markLine(vec2(sign(p.x) * (0.030 - p.z) + 0.0113, p.y - 0.106) / 0.0105);
+    ink = min(length(p.yz - vec2(0.052, 0.050)), length(p.yz - vec2(0.040, 0.047))) - 0.0010;
+    if (ax < 0.05) { print = 1.0; ink = 1.0; }
+  } else if (b == 4 && p.z > 0.0) {
+    // Chest: lens, sensor dots, mark; a line from each arm opening forward and down to the hem.
+    ink = segLine(p.xy, vec2(0.0, 0.1125), vec2(0.0, 0.1225)) - 0.0038;
+    ink = min(ink, length(vec2(ax - 0.022, abs(p.y - 0.1175) - 0.006)) - 0.0012);
+    ink = min(ink, segLine(vec2(ax, p.y), vec2(0.035, 0.1140), vec2(0.035, 0.1210)) - 0.0011);
+    ink = min(ink, length(vec2(ax, p.y) - vec2(0.085, 0.150)) - 0.0014);
+    ink = min(ink, length(vec2(ax, p.y) - vec2(0.090, -0.092)) - 0.0014);
+    print = 0.0100 * markLine((p.xy - vec2(-0.0106, 0.074)) / 0.0100);
+    vec2 q = 0.052 - vec2(ax - 0.098, 0.036 - p.y);
+    cut = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.052;
+    cut = min(abs(cut), abs(boxLine(p.xy - vec2(0.056, -0.078), vec2(0.0130, 0.0210), 0.005)));
   } else if (b == 4) {
-    // Thorax: sternum midline, pectoral lower arc, clavicle collar line, dorsal spine & side split
-    if (p.z > 0.012) {
-      s = max(s, panelLine(ax, 0.00060, aa) * smoothstep(0.02, 0.04, p.y) * smoothstep(0.22, 0.19, p.y));
-      float pecY = 0.088 + 0.022 * clamp(ax / 0.12, 0.0, 1.0);
-      s = max(s, panelLine(p.y - pecY, 0.00060, aa) * smoothstep(0.010, 0.035, p.z));
-      float clavY = 0.190 - 0.020 * (1.0 - clamp(ax / 0.11, 0.0, 1.0));
-      s = max(s, panelLine(p.y - clavY, 0.00060, aa) * smoothstep(0.010, 0.035, p.z));
-    }
-    if (p.z < -0.012) {
-      s = max(s, panelLine(ax, 0.00060, aa) * smoothstep(0.02, 0.04, p.y) * smoothstep(0.22, 0.19, p.y));
-      float scapY = 0.112 + 0.018 * clamp(ax / 0.12, 0.0, 1.0);
-      s = max(s, panelLine(p.y - scapY, 0.00058, aa) * smoothstep(-0.010, -0.035, p.z));
-    }
-    s = max(s, panelLine(p.z - 0.008, 0.00062, aa) * smoothstep(0.08, 0.10, ax) * smoothstep(0.02, 0.04, p.y) * smoothstep(0.14, 0.12, p.y));
-  } else if (b == 2 || b == 3) {
-    // Abdomen plates: delicate chevron mid-divider & lateral oblique border
-    float abMid = (b == 3) ? 0.046 : 0.042;
-    if (b == 3) {
-      s = max(s, panelLine(p.y - (abMid - 0.006 * clamp(p.z / 0.075, 0.0, 1.0)), 0.00058, aa) * smoothstep(-0.03, 0.01, p.z));
-    }
-    s = max(s, panelLine(abs(p.z) - 0.018, 0.00058, aa) * smoothstep(0.055, 0.072, ax));
-    if (p.z > 0.02) {
-      s = max(s, panelLine(ax, 0.00050, aa) * 0.45);
-    }
+    // Back: service hatch over a spine line.
+    cut = abs(boxLine(p.xy - vec2(0.0, 0.082), vec2(0.064, 0.078), 0.024));
+    cut = min(cut, segLine(p.xy, vec2(0.0, 0.004), vec2(0.0, -0.2)));
+    ink = length(vec2(ax - 0.052, abs(p.y - 0.082) - 0.066)) - 0.0014;
+  } else if (b == 12 || b == 15) {
+    // Upper arm: a short split above the ring seam, screws above the elbow.
+    if (p.z > 0.0) cut = segLine(vec2(ax, p.y), vec2(0.030, -0.1255), vec2(0.030, -0.106));
+    if (b == 12 ? p.x > 0.0 : p.x < 0.0) cut = 1.0; // outer side only
+    ink = length(vec2(abs(p.z) - 0.026, p.y + 0.214)) - 0.0013;
+  } else if (b == 13 || b == 16) {
+    // Forearm: shell split along the underside, screws at the wrist.
+    if (p.z < 0.0) cut = segLine(p.xy, vec2(0.0, -0.122), vec2(0.0, -0.3));
+    ink = length(vec2(ax - 0.016, p.y + 0.206)) - 0.0012;
+  } else if (b == 18 || b == 23) {
+    // Thigh: side seam below the hip ring.
+    cut = segLine(p.zy, vec2(0.004, -0.136), vec2(0.004, -0.5));
+    ink = length(vec2(abs(p.z - 0.004) - 0.010, p.y + 0.150)) - 0.0013;
+  } else if (b == 20 || b == 25) {
+    // Calf: side seam into an ankle ring.
+    cut = min(segLine(p.zy, vec2(-0.004, -0.060), vec2(-0.004, -0.344)), abs(p.y + 0.344));
+    ink = length(vec2(abs(p.z + 0.004) - 0.010, p.y + 0.356)) - 0.0012;
   } else if (b == 1) {
-    // Pelvis: crisp iliac crest line & center seam
-    s = max(s, panelLine(p.y - 0.042, 0.00062, aa) * smoothstep(-0.08, 0.08, abs(p.z)));
-    s = max(s, panelLine(ax, 0.00054, aa) * smoothstep(-0.08, -0.04, p.y));
-    s = max(s, panelLine(abs(p.z) - 0.014, 0.00058, aa) * smoothstep(0.04, 0.06, ax));
-  } else if (b == 27 || b == 30) {
-    // Thigh: lateral split line, oblique upper hip cuff, lower pre-knee band
-    s = max(s, panelLine(p.z - 0.004, 0.00060, aa) * smoothstep(0.03, 0.05, ax) * smoothstep(-0.04, -0.06, p.y) * smoothstep(-0.39, -0.37, p.y));
-    s = max(s, panelLine(p.y - (-0.092 + p.z * 0.28), 0.00060, aa) * smoothstep(-0.04, -0.055, p.y));
-    s = max(s, panelLine(p.y + 0.348, 0.00060, aa));
-  } else if (b == 28 || b == 31) {
-    // Shin: knee joint line (on the cradle rim, concentric with the knee axis), lateral split line,
-    // ankle collar ring, rear calf midline
-    float plate = smoothstep(0.044, 0.036, ax);
-    s = max(s, panelLine(length(p.yz) - 0.0482 - 0.0004 * plate, 0.0010 + 0.0005 * plate, aa));
-    s = max(s, panelLine(p.z - 0.002, 0.00058, aa) * smoothstep(0.022, 0.036, ax) * smoothstep(-0.04, -0.06, p.y) * smoothstep(-0.38, -0.36, p.y));
-    s = max(s, panelLine(p.y + 0.336, 0.00058, aa));
-    if (p.z < -0.018) {
-      s = max(s, panelLine(ax, 0.00052, aa) * smoothstep(-0.05, -0.08, p.y) * smoothstep(-0.35, -0.32, p.y));
-    }
-  } else if (b == 29 || b == 32) {
-    // Foot (origin at the ankle, floor at y = -0.072): midsole line + instep tongue split
-    s = max(s, panelLine(p.y + 0.058, 0.00055, aa));
-    s = max(s, panelLine(ax - 0.017, 0.00050, aa) * smoothstep(0.012, 0.030, p.z) * smoothstep(-0.052, -0.044, p.y));
-  } else if (b == 74 || b == 75) {
-    // Toe cap (origin at the toe hinge, 12 mm above the floor): midsole line continues
-    s = max(s, panelLine(p.y - 0.002, 0.00055, aa));
+    // Hip block: end pods.
+    cut = min(abs(ax - 0.112), 1.0);
   }
-  return clamp(s, 0.0, 1.0);
+  float line = panelLine(cut, 0.0006, aa);
+  // Print narrower than a pixel fades by its coverage instead of turning into a smear.
+  float mark = panelLine(print, 0.00042, aa) * clamp(0.0011 / aa, 0.0, 1.0);
+  float inset = (1.0 - smoothstep(-0.7 * aa, 0.7 * aa, ink)) * clamp(0.0026 / aa, 0.0, 1.0);
+  return vec2(line, max(mark * 0.85, inset));
+}
+
+// Two soft lights that ride the eye bones 24 mm in front of their pivots, seen through the visor.
+// The scale of those bones wakes and blinks them.
+vec3 eyeLights(vec3 V) {
+  float glow = 0.0;
+  float px = max(length(fwidth(vWorldPos)), 0.0003);
+  for (int i = 0; i < 2; i++) {
+    mat4 E = uBones[8 + i];
+    vec3 fwd = E[2].xyz;
+    vec3 c = E[3].xyz + fwd * 0.024 - vWorldPos;
+    float along = dot(-V, fwd);
+    if (along > -0.05) continue; // seen from behind
+    vec3 q = -V * (dot(c, fwd) / along) - c;
+    // Dividing by the squared axis length undoes the bone scale that opens and blinks the light.
+    vec2 e = vec2(dot(q, E[0].xyz) / dot(E[0].xyz, E[0].xyz), dot(q, E[1].xyz) / dot(E[1].xyz, E[1].xyz));
+    float d = length(vec2(e.x, max(abs(e.y) - 0.0030, 0.0))) - 0.0056;
+    glow += smoothstep(px + 0.0007, -px - 0.0007, d) * 1.7 + exp(-max(d, 0.0) * 200.0) * 0.13;
+  }
+  return vec3(glow * (0.35 + 1.25 * uTelemetryPulse));
 }
 
 void main() {
-  if (uMirror > 1.5 && vMat < 7.5) discard;   // floor pass
-  if (uMirror > 0.5 && uMirror < 1.5 && vMat > 7.5) discard; // humanoid pass
-  if (uMirror < 0.0) {
-    if (vMat > 7.5 || vWorldPos.y > 0.0) discard;
-  }
-
   vec3 N = normalize(vWorldN);
   vec3 V = normalize(uCamPos - vWorldPos);
   float NdotV = max(dot(N, V), 0.001);
@@ -445,7 +490,8 @@ void main() {
     float crossMask = max(axX, axZ) * smoothstep(0.20, 0.46, dist) * (1.0 - smoothstep(1.40, 1.56, dist));
     float etch = max(max(ring * 0.16, crossMask * 0.095), tick) * (1.0 - smoothstep(1.9, 4.0, dist));
 
-    float shadow = sampleShadow(vLightPos, max(dot(N, normalize(vec3(0.50, 0.76, 0.42))), 0.0));
+    // The penumbra opens with the distance from the feet, as under a broad skylight.
+    float shadow = shadowOnFloor(vLightPos.xyz * 0.5 + 0.5, 1.5 + 13.0 * smoothstep(0.1, 1.7, dist));
     // Live contact shadows tracking actual foot positions from Rust bone palette
     vec2 fL = uFootL + vec2(0.0, 0.045);
     vec2 fR = uFootR + vec2(0.0, 0.045);
@@ -455,10 +501,8 @@ void main() {
     float contact = clamp((footL + footR) * 0.52 + bodyOcc, 0.0, 0.68);
 
     vec3 col = floorBase * (1.0 - etch) * mix(0.68, 1.0, shadow) * (1.0 - contact);
-    float fog = smoothstep(2.4, 9.8, dist);
-    vec3 skyCol = vec3(0.935, 0.942, 0.952);
-    col = mix(col, skyCol, fog);
-    outColor = vec4(col, 1.0);
+    // Far floor dissolves into the backdrop behind it: a cyclorama has no horizon line.
+    outColor = vec4(encode(col), 1.0 - smoothstep(2.4, 9.8, dist));
     return;
   }
 
@@ -470,14 +514,16 @@ void main() {
   float clearcoatRough = 0.055;
   vec3 emissive = vec3(0.0);
   float ao = clamp(vAo, 0.06, 1.0);
+  float F0d = 0.04; // dielectric base reflectance
+  float f90 = mat <= 2 ? 1.0 : 0.16;
 
   // Evaluate screen-space derivatives in uniform control flow across all materials
   vec3 dpdx = dFdx(vWorldPos);
   vec3 dpdy = dFdy(vWorldPos);
   float seamPxAA = max(length(fwidth(vLocalPos)), 0.00018);
-  float procSeam = evalPanelSeam(vLocalPos, vBone, seamPxAA);
+  vec2 panels = evalPanels(vLocalPos, vBone, seamPxAA);
   float seamAA = max(fwidth(vSeam), 0.02);
-  float seamMask = clamp(max(smoothstep(0.32 - seamAA * 0.5, 0.78 + seamAA * 0.5, vSeam), procSeam), 0.0, 1.0);
+  float seamMask = clamp(max(smoothstep(0.32 - seamAA * 0.5, 0.78 + seamAA * 0.5, vSeam), panels.x), 0.0, 1.0);
   float dsdx = dFdx(seamMask);
   float dsdy = dFdy(seamMask);
 
@@ -495,81 +541,49 @@ void main() {
       R = reflect(-V, N);
     }
     albedo = mix(vec3(0.81, 0.82, 0.835), vec3(0.060, 0.065, 0.075), seamMask * 0.90);
-    rough = clamp(0.22 + micro + seamMask * 0.56, 0.09, 0.90);
-    clearcoat = 1.0 * (1.0 - seamMask * 0.94);
-    clearcoatRough = 0.044;
+    albedo = mix(albedo, vec3(0.020), panels.y);
+    rough = clamp(0.36 + micro + seamMask * 0.50, 0.09, 0.90);
+    clearcoat = 0.60 * (1.0 - seamMask);
+    clearcoatRough = 0.15;
   } else if (mat == 1) {
-    // Dark Anodized Titanium endoskeleton frame
+    // Dark anodized titanium hinge barrel
     float micro = noise2(vUv * 128.0) * 0.055;
     albedo = vec3(0.105, 0.112, 0.125) * (1.0 - smoothstep(0.3, 0.7, vSeam) * 0.45);
     metallic = 0.88;
     rough = clamp(0.28 + micro, 0.16, 0.56);
   } else if (mat == 2) {
-    // Brushed Satin Aluminum / turned steel inner arms, pistons, ear hub drum with fine ticks
+    // Satin steel bearing caps
     float brush = noise2(vec2(vUv.x * 20.0, vUv.y * 320.0)) * 0.085;
     float lathe = sin(vUv.y * 120.0 * PI) * 0.022;
-    float dialTick = smoothstep(0.42, 0.48, abs(fract(vUv.x * 60.0) - 0.5)) * step(0.88, vUv.y);
-    albedo = vec3(0.74, 0.76, 0.785) * (1.0 - smoothstep(0.35, 0.7, vSeam) * 0.42 + lathe - dialTick * 0.25);
+    albedo = vec3(0.74, 0.76, 0.785) * (1.0 - smoothstep(0.35, 0.7, vSeam) * 0.42 + lathe);
     metallic = 0.96;
     rough = clamp(0.16 + brush, 0.09, 0.34);
   } else if (mat == 3) {
-    // Ribbed Woven Carbon Fiber / Graphite neck sleeve
-    float twill = sin((vUv.x * 96.0 + vUv.y * 96.0) * PI) * 0.5 + 0.5;
-    albedo = mix(vec3(0.048), vec3(0.125), twill * 0.55) * (1.0 - vSeam * 0.35);
-    metallic = 0.22;
-    rough = mix(0.56, 0.30, twill);
+    // Matte black technical fabric; the neck has a stitched seam where it widens to the collar.
+    float stitch = vBone > 57.5 && vBone < 61.5 ? panelLine(vUv.y - 0.735, 0.0022, fwidth(vUv.y)) : 0.0;
+    albedo = vec3(0.0075, 0.0078, 0.0088) * (1.0 - 0.75 * stitch);
+    rough = 0.72;
+    F0d = 0.005;
   } else if (mat == 4) {
-    // Procedural Razor-Sharp Optical Eye (sclera + dark limbus + radial fibers + catchlights)
-    float phi = vUv.y * PI; // 0 = optical front pole (+Z)
-    float ang = vUv.x * 2.0 * PI;
-    float pupilR = clamp(0.150 - (uIrisAperture - 1.0) * 0.06, 0.10, 0.19);
-    float irisOuter = 0.420;
-    float aa = max(fwidth(phi), 0.006);
-
-    float inIris = 1.0 - smoothstep(irisOuter - aa, irisOuter + aa, phi);
-    float inPupil = 1.0 - smoothstep(pupilR - aa, pupilR + aa, phi);
-    float irisT = clamp((phi - pupilR) / max(irisOuter - pupilR, 0.05), 0.0, 1.0);
-
-    // Fine monochrome radial stroma over a deep graphite iris
-    float fiber = 0.5 + 0.5 * sin(ang * 48.0 + sin(ang * 7.0) * 1.2);
-    float fiberFine = 0.5 + 0.5 * sin(ang * 131.0 + irisT * 5.0);
-    float radial = mix(0.68, 1.0, fiber * 0.55 + fiberFine * 0.45);
-
-    // Smoky silver inner iris -> deep graphite -> crisp obsidian limbal ring
-    float limbus = smoothstep(0.80, 1.0, irisT);
-    vec3 irisCol = mix(vec3(0.34, 0.35, 0.37), vec3(0.075, 0.08, 0.09), smoothstep(0.0, 0.80, irisT)) * radial;
-    irisCol = mix(irisCol, vec3(0.018, 0.02, 0.024), limbus * 0.92);
-
-    // Sclera gently shadowed near orbital corners so eyeballs sit deeply in socket
-    float scleraShade = 1.0 - smoothstep(0.56, 1.12, phi) * 0.62;
-    vec3 scleraCol = vec3(0.84, 0.855, 0.88) * scleraShade;
-
-    albedo = mix(scleraCol, irisCol, inIris);
-    albedo = mix(albedo, vec3(0.012, 0.014, 0.018), inPupil);
-    rough = 0.032;
+    // Smoked visor glass
+    albedo = vec3(0.004);
+    rough = 0.22;
+    F0d = 0.0;
     clearcoat = 1.0;
-    clearcoatRough = 0.014;
-
-    // Thin luminous optical ring (monochrome take on the references' glowing irises). It brightens
-    // with uTelemetryPulse, which jumps when the gaze locks onto a hovered menu item.
-    float ringGlow = exp(-pow((irisT - 0.30) / 0.075, 2.0)) * inIris * (1.0 - inPupil);
-    float haze = exp(-pow((irisT - 0.30) / 0.24, 2.0)) * inIris * (1.0 - inPupil);
-    emissive = vec3(0.55 + 1.35 * uTelemetryPulse) * ringGlow * (0.78 + 0.22 * fiber)
-      + vec3(0.10 + 0.16 * uTelemetryPulse) * haze;
+    clearcoatRough = 0.025;
+    emissive = eyeLights(V);
   } else if (mat == 5) {
-    float irisRing = sin((vUv.y * 22.0 - uIrisAperture * 1.6) * PI) * 0.5 + 0.5;
-    albedo = vec3(0.92);
-    rough = 0.08;
-    clearcoat = 1.0;
-    emissive = vec3(1.10 + 0.55 * uTelemetryPulse) * (0.65 + 0.35 * irisRing);
-  } else if (mat == 6) {
-    // Whisper-thin monochrome white telemetry indicator
-    albedo = vec3(0.96);
-    emissive = vec3(1.05 + 1.25 * uTelemetryPulse);
+    // Polished black polymer
+    albedo = vec3(0.009, 0.0095, 0.011);
+    rough = 0.45;
+    F0d = 0.008;
+    clearcoat = 0.75 * (1.0 - panels.x);
+    clearcoatRough = 0.11;
   } else if (mat == 7) {
-    // Deep matte obsidian acoustic/fastener recesses & soles
-    albedo = vec3(0.028, 0.032, 0.038);
+    // Matte black cores, soles, and palms
+    albedo = vec3(0.012, 0.0125, 0.014);
     rough = 0.86;
+    F0d = 0.006;
   }
 
   // Specular antialiasing (Tokuyoshi & Kaplanyan 2019): widen the lobe where the normal turns
@@ -586,13 +600,14 @@ void main() {
   vec3 rimDir = normalize(vec3(-0.18, 0.48, -0.86));
 
   float NdotL = max(dot(N, keyDir), 0.0);
-  float shadow = sampleShadow(vLightPos, NdotL);
+  float shadow = shadowOnFigure(vLightPos.xyz * 0.5 + 0.5, NdotL);
 
-  vec3 F0 = mix(vec3(0.04), albedo, metallic);
+  vec3 F0 = mix(vec3(F0d), albedo, metallic);
   vec3 Lo = vec3(0.0);
 
   vec3 lDirs[3] = vec3[3](keyDir, fillDir, rimDir);
-  vec3 lCols[3] = vec3[3](vec3(2.35 * shadow), vec3(0.48), vec3(1.95));
+  // The two soft lights are broad: they reach a crease only as far as the sky does.
+  vec3 lCols[3] = vec3[3](vec3(2.85 * shadow), vec3(0.34 * ao), vec3(1.55 * ao));
 
   for (int i = 0; i < 3; i++) {
     vec3 L = lDirs[i];
@@ -601,38 +616,43 @@ void main() {
     float nh = max(dot(N, H), 0.0);
     float hv = max(dot(H, V), 0.0);
 
-    float wrap = (mat == 0) ? clamp((dot(N, L) + 0.14) / 1.14, 0.0, 1.0) : nl;
+    // The two unshadowed lights wrap a little; the key ends at its own shadow line.
+    float wrap = (mat == 0 && i > 0) ? clamp((dot(N, L) + 0.14) / 1.14, 0.0, 1.0) : nl;
 
     float D = DistributionGGX(nh, rough);
     float G = GeometrySchlick(NdotV, rough) * GeometrySchlick(max(nl, 0.001), rough);
-    vec3 F = fresnelSchlickRough(hv, F0, rough);
+    vec3 F = fresnelSchlickRough(hv, F0, f90, rough);
     vec3 spec = (D * G * F) / max(4.0 * NdotV * max(nl, 0.001), 1e-4);
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     Lo += (kD * albedo / PI * wrap + spec * nl) * lCols[i];
 
-    if (clearcoat > 0.01) {
+    // The visor mirrors the windows of hallEnv instead: a hot spot would read as a third eye.
+    if (clearcoat > 0.01 && mat != 4) {
       float Dc = DistributionGGX(nh, clearcoatRough);
       float Gc = GeometrySchlick(NdotV, clearcoatRough) * GeometrySchlick(max(nl, 0.001), clearcoatRough);
-      float Fc = 0.04 + 0.96 * pow(1.0 - hv, 5.0);
+      float Fc = mix(0.04, max(f90, 0.24), pow(1.0 - hv, 5.0));
       Lo += vec3((Dc * Gc * Fc) / max(4.0 * NdotV * max(nl, 0.001), 1e-4)) * clearcoat * nl * lCols[i] * 0.80;
     }
   }
 
   // --- Image-Based Studio Reflection + Ambient ---
-  vec3 F_env = fresnelSchlickRough(NdotV, F0, rough);
+  vec3 F_env = fresnelSchlickRough(NdotV, F0, f90, rough);
   vec3 kD_env = (1.0 - F_env) * (1.0 - metallic);
-  vec3 irradiance = mix(vec3(0.28), vec3(0.92), N.y * 0.5 + 0.5);
+  vec3 irradiance = mix(vec3(0.24), vec3(0.95), N.y * 0.5 + 0.5);
   vec3 envSpec = studioEnv(R, rough);
-  vec3 ambient = (kD_env * albedo * irradiance * 0.36 + envSpec * F_env) * ao;
+  vec3 ambient = (kD_env * albedo * irradiance * 0.32 + envSpec * F_env) * ao;
 
   if (clearcoat > 0.01) {
-    float FcEnv = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
-    ambient += studioEnv(R, clearcoatRough) * FcEnv * clearcoat * 0.62 * mix(0.45, 1.0, ao);
+    float FcEnv = mix(0.04, max(f90, 0.24), pow(1.0 - NdotV, 5.0));
+    vec3 coat = mat == 0 ? studioEnv(R, clearcoatRough) * 0.62 : hallEnv(R, 0.012 + 1.6 * clearcoatRough);
+    ambient += coat * FcEnv * clearcoat * mix(0.45, 1.0, ao);
   }
 
   float rimSheen = pow(1.0 - NdotV, 3.0);
-  if (mat == 1 || mat == 3) {
+  if (mat == 1) {
     ambient += vec3(0.32) * rimSheen * ao;
+  } else if (mat == 3) {
+    ambient += vec3(0.014) * pow(1.0 - NdotV, 1.5) * ao; // fibres catch the light at the edge
   } else if (mat == 0) {
     // Crisp dark Fresnel contour grounds white ceramic vividly against bright studio backdrop
     ambient *= mix(1.0, 0.62, pow(1.0 - NdotV, 2.0));
@@ -643,11 +663,11 @@ void main() {
   if (uMirror < 0.0) {
     float hFade = exp(vWorldPos.y * 1.38);
     float alpha = clamp(hFade * 0.27, 0.0, 0.27);
-    outColor = vec4(color * 0.90, alpha);
+    outColor = vec4(encode(color * 0.90), alpha);
     return;
   }
 
-  outColor = vec4(color, 1.0);
+  outColor = vec4(encode(color), 1.0);
 }`;
 
 const POST_FS = `#version 300 es
@@ -657,6 +677,7 @@ uniform sampler2D uColor;
 uniform vec2 uTexel;
 uniform float uTime;
 out vec4 outColor;
+${DECODE}
 
 // ACES Filmic monochrome-preserving tone mapping
 vec3 aces(vec3 x) {
@@ -671,42 +692,10 @@ float luma3(vec3 c) {
   return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
-// Lightweight FXAA edge smoother eliminating jaggies across silhouettes, ear spokes & rings.
-vec3 sampleFXAA(sampler2D tex, vec2 uv, vec2 texel) {
-  vec3 rgbM = texture(tex, uv).rgb;
-  vec3 rgbNW = texture(tex, uv + vec2(-1.0, -1.0) * texel).rgb;
-  vec3 rgbNE = texture(tex, uv + vec2(1.0, -1.0) * texel).rgb;
-  vec3 rgbSW = texture(tex, uv + vec2(-1.0, 1.0) * texel).rgb;
-  vec3 rgbSE = texture(tex, uv + vec2(1.0, 1.0) * texel).rgb;
-
-  float lM = luma3(rgbM);
-  float lNW = luma3(rgbNW);
-  float lNE = luma3(rgbNE);
-  float lSW = luma3(rgbSW);
-  float lSE = luma3(rgbSE);
-
-  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
-  float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-  if (lMax - lMin < max(0.0312, lMax * 0.085)) return rgbM;
-
-  vec2 dir = vec2(
-    -((lNW + lNE) - (lSW + lSE)),
-    ((lNW + lSW) - (lNE + lSE))
-  );
-  float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
-  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-  dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * texel;
-
-  vec3 rgbA = 0.5 * (texture(tex, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(tex, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
-  vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(tex, uv + dir * -0.5).rgb + texture(tex, uv + dir * 0.5).rgb);
-  float lB = luma3(rgbB);
-  return (lB < lMin || lB > lMax) ? rgbA : rgbB;
-}
-
 void main() {
-  vec3 c = sampleFXAA(uColor, vUv, uTexel);
+  vec3 c = decode(texture(uColor, vUv).rgb);
 
-  // Smooth circular radial HDR bloom strictly on bright optical glints & micro indicators
+  // Smooth circular bloom, only on the lights behind the visor and the brightest glints
   vec3 bloom = vec3(0.0);
   float wSum = 0.0;
   for (int i = 0; i < 12; i++) {
@@ -715,7 +704,7 @@ void main() {
     float a = fi * 2.3999632;
     vec2 off = vec2(cos(a), sin(a)) * uTexel * r;
     // Capped just above the brightest optic: one hot pixel used to print the 12-tap pattern.
-    vec3 s = min(texture(uColor, vUv + off).rgb, vec3(3.0));
+    vec3 s = min(decode(texture(uColor, vUv + off).rgb), vec3(3.0));
     float bright = max(luma3(s) - 1.45, 0.0);
     float w = exp(-r * r * 0.028);
     bloom += s * bright * w;
@@ -772,6 +761,10 @@ export class HumanoidRenderer {
     if (!gl) throw new Error("WebGL2 required");
     this.gl = gl;
     this.canvas = canvas;
+    // The floor leads the index buffer. Each pass draws only its own range, so no shader has to
+    // discard and hidden surfaces are rejected before they are shaded.
+    this.floorCount = 0;
+    while (verts[indices[this.floorCount] * 12 + 8] > 7.5) this.floorCount++;
     this.indexCount = indices.length;
 
     // Shaders
@@ -803,7 +796,6 @@ export class HumanoidRenderer {
       mirror: gl.getUniformLocation(this.pbrProg, "uMirror"),
       camPos: gl.getUniformLocation(this.pbrProg, "uCamPos"),
       time: gl.getUniformLocation(this.pbrProg, "uTime"),
-      iris: gl.getUniformLocation(this.pbrProg, "uIrisAperture"),
       pulse: gl.getUniformLocation(this.pbrProg, "uTelemetryPulse"),
       footL: gl.getUniformLocation(this.pbrProg, "uFootL"),
       footR: gl.getUniformLocation(this.pbrProg, "uFootR"),
@@ -838,10 +830,10 @@ export class HumanoidRenderer {
 
     this.emptyVao = gl.createVertexArray();
 
-    // 2048x2048 shadow map
+    // 1024x1024 shadow map
     this.shadowTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 2048, 2048, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 1024, 1024, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -865,8 +857,6 @@ export class HumanoidRenderer {
     this.view = new Float32Array(16);
     this.vp = new Float32Array(16);
 
-    // HDR offscreen buffer
-    this.hdrSupported = !!gl.getExtension("EXT_color_buffer_float");
     this.sceneFbo = null;
     this.sceneTex = null;
     this.sceneDepth = null;
@@ -884,38 +874,35 @@ export class HumanoidRenderer {
 
     if (this.sceneFbo) {
       gl.deleteFramebuffer(this.sceneFbo);
+      gl.deleteFramebuffer(this.resolveFbo);
       gl.deleteTexture(this.sceneTex);
+      gl.deleteRenderbuffer(this.sceneColor);
       gl.deleteRenderbuffer(this.sceneDepth);
     }
     this.sceneTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-    gl.texImage2D(
-      gl.TEXTURE_2D, 0,
-      this.hdrSupported ? gl.RGBA16F : gl.RGBA8,
-      width, height, 0, gl.RGBA,
-      this.hdrSupported ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
-      null
-    );
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB10_A2, width, height, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-    this.sceneDepth = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, this.sceneDepth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, width, height);
+    this.resolveFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneTex, 0);
 
+    // 4x multisampled scene: the panel gaps are about a pixel wide in the full view.
+    this.sceneColor = gl.createRenderbuffer();
+    this.sceneDepth = gl.createRenderbuffer();
     this.sceneFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneTex, 0);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.sceneDepth);
-    this.fboStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-    if (this.fboStatus !== gl.FRAMEBUFFER_COMPLETE && this.hdrSupported) {
-      // Fallback to universally renderable RGBA8 FBO
-      this.hdrSupported = false;
-      gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      this.fboStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    for (const [point, buffer, format] of [
+      [gl.COLOR_ATTACHMENT0, this.sceneColor, gl.RGB10_A2],
+      [gl.DEPTH_STENCIL_ATTACHMENT, this.sceneDepth, gl.DEPTH24_STENCIL8],
+    ]) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, format, width, height);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, buffer);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
@@ -931,7 +918,7 @@ export class HumanoidRenderer {
 
     // 1. Shadow depth pass
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
-    gl.viewport(0, 0, 2048, 2048);
+    gl.viewport(0, 0, 1024, 1024);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
@@ -939,9 +926,11 @@ export class HumanoidRenderer {
     gl.useProgram(this.shadowProg);
     gl.uniformMatrix4fv(this.uShadow.lightVP, false, this.lightVP);
     gl.bindVertexArray(this.vao);
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+    const drawFigure = () =>
+      gl.drawElements(gl.TRIANGLES, this.indexCount - this.floorCount, gl.UNSIGNED_INT, this.floorCount * 4);
+    drawFigure();
 
-    // 2. HDR Scene pass (exact stencil-masked planar floor reflection)
+    // 2. Scene pass (exact stencil-masked planar floor reflection)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
     gl.viewport(0, 0, this.w, this.h);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
@@ -952,7 +941,7 @@ export class HumanoidRenderer {
     gl.useProgram(this.skyProg);
     gl.uniform2f(this.uSky.res, this.w, this.h);
     gl.uniform3fv(this.uSky.camPos, camPos);
-    gl.uniform1f(this.uSky.time, hud[10]);
+    gl.uniform1f(this.uSky.time, hud[8]);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -961,11 +950,10 @@ export class HumanoidRenderer {
     gl.uniformMatrix4fv(this.uPbr.vp, false, this.vp);
     gl.uniformMatrix4fv(this.uPbr.lightVP, false, this.lightVP);
     gl.uniform3fv(this.uPbr.camPos, camPos);
-    gl.uniform1f(this.uPbr.time, hud[10]);
-    gl.uniform1f(this.uPbr.iris, hud[7]);
-    gl.uniform1f(this.uPbr.pulse, hud[8]);
-    gl.uniform2f(this.uPbr.footL, bones[29 * 16 + 12], bones[29 * 16 + 14]);
-    gl.uniform2f(this.uPbr.footR, bones[32 * 16 + 12], bones[32 * 16 + 14]);
+    gl.uniform1f(this.uPbr.time, hud[8]);
+    gl.uniform1f(this.uPbr.pulse, hud[7]);
+    gl.uniform2f(this.uPbr.footL, bones[21 * 16 + 12], bones[21 * 16 + 14]);
+    gl.uniform2f(this.uPbr.footR, bones[26 * 16 + 12], bones[26 * 16 + 14]);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.uniform1i(this.uPbr.shadowMap, 0);
@@ -978,29 +966,38 @@ export class HumanoidRenderer {
     gl.enable(gl.STENCIL_TEST);
     gl.stencilFunc(gl.ALWAYS, 1, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-    gl.disable(gl.BLEND);
-    gl.uniform1f(this.uPbr.mirror, 2.0); // 2.0 = floor only
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1f(this.uPbr.mirror, 1.0);
     gl.cullFace(gl.BACK);
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+    gl.drawElements(gl.TRIANGLES, this.floorCount, gl.UNSIGNED_INT, 0);
 
     // 2b. Self-occluding mirrored humanoid reflection masked to floor pixels
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.stencilFunc(gl.EQUAL, 1, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.cullFace(gl.FRONT);
     gl.uniform1f(this.uPbr.mirror, -1.0);
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+    // Depth first: the blend must see only the nearest surface, not the parts inside it.
+    gl.colorMask(false, false, false, false);
+    drawFigure();
+    gl.colorMask(true, true, true, true);
+    gl.depthFunc(gl.LEQUAL);
+    drawFigure();
+    gl.depthFunc(gl.LESS);
 
     // 2c. Real humanoid (clear depth so real feet/legs always sit cleanly over reflection)
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.BLEND);
     gl.cullFace(gl.BACK);
-    gl.uniform1f(this.uPbr.mirror, 1.0); // 1.0 = humanoid only
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+    gl.uniform1f(this.uPbr.mirror, 1.0);
+    drawFigure();
+
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.resolveFbo);
+    gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
 
     // 3. Monochrome ACES Filmic + bloom + grain post pass
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -1011,7 +1008,7 @@ export class HumanoidRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
     gl.uniform1i(this.uPost.color, 0);
     gl.uniform2f(this.uPost.texel, 1.0 / this.w, 1.0 / this.h);
-    gl.uniform1f(this.uPost.time, hud[10]);
+    gl.uniform1f(this.uPost.time, hud[8]);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

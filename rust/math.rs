@@ -90,6 +90,15 @@ impl Mat4 {
     }
 
     #[inline]
+    pub fn scale(v: Vec3) -> Self {
+        let mut r = Self::IDENTITY;
+        r.m[0] = v.x;
+        r.m[5] = v.y;
+        r.m[10] = v.z;
+        r
+    }
+
+    #[inline]
     pub fn rot_x(a: f32) -> Self {
         let (s, c) = (a.sin(), a.cos());
         let mut r = Self::IDENTITY;
@@ -148,24 +157,6 @@ impl Mat4 {
             self.m[1] * p.x + self.m[5] * p.y + self.m[9] * p.z + self.m[13],
             self.m[2] * p.x + self.m[6] * p.y + self.m[10] * p.z + self.m[14],
         )
-    }
-
-    /// Build a rigid transform whose +Y axis points along `a -> b` with radial scale `radius_scale`.
-    pub fn align_segment(a: Vec3, b: Vec3, radius_scale: f32) -> Self {
-        let diff = b.sub(a);
-        let len = diff.len().max(1e-5);
-        let up = diff.scale(1.0 / len);
-        let ref_v = if up.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
-        let right = up.cross(ref_v).norm();
-        let fwd = right.cross(up).norm();
-        Self {
-            m: [
-                right.x * radius_scale, right.y * radius_scale, right.z * radius_scale, 0.0,
-                up.x * len, up.y * len, up.z * len, 0.0,
-                fwd.x * radius_scale, fwd.y * radius_scale, fwd.z * radius_scale, 0.0,
-                a.x, a.y, a.z, 1.0,
-            ],
-        }
     }
 
     pub fn from_basis(pos: Vec3, right: Vec3, up: Vec3, fwd: Vec3) -> Self {
@@ -231,13 +222,6 @@ pub fn gauss(x: f32, center: f32, width: f32) -> f32 {
     (-d * d).exp()
 }
 
-#[inline]
-pub fn gauss2(x: f32, y: f32, cx: f32, cy: f32, wx: f32, wy: f32) -> f32 {
-    let dx = (x - cx) / wx;
-    let dy = (y - cy) / wy;
-    (-(dx * dx + dy * dy)).exp()
-}
-
 /// Analytical two-bone inverse kinematics returning bend joint position.
 pub fn two_bone_ik(root: Vec3, target: Vec3, l1: f32, l2: f32, pole: Vec3) -> (Vec3, Vec3) {
     let to_t = target.sub(root);
@@ -256,15 +240,4 @@ pub fn two_bone_ik(root: Vec3, target: Vec3, l1: f32, l2: f32, pole: Vec3) -> (V
 
     let mid = root.add(dir.scale(cos_a * l1)).add(bend_dir.scale(sin_a * l1));
     (mid, clamped_target)
-}
-
-#[inline]
-pub fn bezier3(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f32) -> Vec3 {
-    let u = 1.0 - t;
-    let tt = t * t;
-    let uu = u * u;
-    p0.scale(uu * u)
-        .add(p1.scale(3.0 * uu * t))
-        .add(p2.scale(3.0 * u * tt))
-        .add(p3.scale(tt * t))
 }
