@@ -122,6 +122,7 @@ async function openPage({ width = 1536, height = 730, search = "", status = 200,
   byId.scene.getContext = () => gl;
 
   let next = null, now = performance.now();
+  const timers = new Set();
   const body = new Element(page), root = new Element(page), win = new Element(page);
   const doc = Object.assign(new Element(page), {
     body, documentElement: root, hidden: false, fonts: { load: () => font },
@@ -138,7 +139,14 @@ async function openPage({ width = 1536, height = 730, search = "", status = 200,
     window: win, document: doc,
     getComputedStyle: (e) => ({ fontWeight: "400", fontFamily: "Jost", fontSize: e === byId["spec-title"] ? "60px" : "36px" }),
     requestAnimationFrame: (fn) => { next = fn; },
-    setTimeout: (fn, ms) => { page.delays.push(ms); fn(); },
+    setTimeout: (fn, ms, ...args) => {
+      page.delays.push(ms);
+      if (!next) return fn(...args); // the start does not wait here
+      const timer = { due: now + ms, ring: () => fn(...args) };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => { timers.delete(timer); },
     fetch: async (url, post) => {
       if (post) page.posts.push([url, post]); else page.loads++;
       return { ok: status === 200, status, arrayBuffer: async () => { gl?.calls.push(["robot"]); return WASM; } };
@@ -156,9 +164,11 @@ async function openPage({ width = 1536, height = 730, search = "", status = 200,
     waiting: () => next !== null,
     run(frames, ms = 1000 / 60) {
       for (; frames > 0 && next; frames--) {
+        now += ms;
+        for (const timer of timers) if (timer.due <= now) { timers.delete(timer); timer.ring(); }
         const fn = next;
         next = null;
-        fn(now += ms);
+        fn(now);
       }
     },
     // What the scene was last told: the way the head faces, the camera, and the place or ink of word i.
@@ -169,9 +179,9 @@ async function openPage({ width = 1536, height = 730, search = "", status = 200,
   });
 }
 
-const { fetch, setTimeout } = globalThis;
+const { fetch, setTimeout, clearTimeout } = globalThis;
 afterEach(() => {
-  Object.assign(globalThis, { fetch, setTimeout });
+  Object.assign(globalThis, { fetch, setTimeout, clearTimeout });
   mock.restoreAll();
 });
 
@@ -262,6 +272,42 @@ describe("HumanoidRenderer", () => {
     assert.deepEqual(asked.filter(([program, name]) => !uniforms(program).includes(name)).map((c) => c[1]), []);
   });
 
+  it("bakes the hall level by level, and never reads the level it draws", () => {
+    const gl = fakeGl();
+    make(gl, 8, 0);
+    const range = {}, drawn = [];
+    let bound, level;
+    for (const [name, a, b, c, d, e] of gl.calls) {
+      if (name === "bindTexture" && a === "TEXTURE_CUBE_MAP") bound = b;
+      if (name === "texParameteri" && a === "TEXTURE_CUBE_MAP") range[b] = c;
+      if (name === "framebufferTexture2D" && /CUBE/.test(c)) level = e;
+      if (name !== "drawArrays") continue;
+      drawn.push(level);
+      if (level) near([range.TEXTURE_BASE_LEVEL, range.TEXTURE_MAX_LEVEL], [level - 1, level - 1]);
+      else assert.equal(bound, null);
+    }
+    assert.deepEqual(drawn, [0, 1, 2, 3, 4, 5, 6, 7].flatMap((l) => Array(6).fill(l)));
+    near([range.TEXTURE_BASE_LEVEL, range.TEXTURE_MAX_LEVEL], [0, 7]);
+  });
+
+  it("takes no slopes in a loop that skips, where browsers on Windows turn them into zero", () => {
+    const gl = fakeGl();
+    make(gl, 8, 0);
+    Words.start(gl);
+    let loops = 0;
+    for (const [, src] of gl.of("shaderSource")) {
+      for (const { index } of src.matchAll(/\bfor \(/g)) {
+        let end = src.indexOf("{", index), depth = 0;
+        do depth += { "{": 1, "}": -1 }[src[end++]] ?? 0; while (depth); // to the brace that closes the loop
+        const loop = src.slice(index, end);
+        if (!/\b(continue|break|return)\b/.test(loop)) continue;
+        loops++;
+        assert.doesNotMatch(loop, /\b(dFdx|dFdy|fwidth)\b/);
+      }
+    }
+    assert.ok(loops, "found the loop over the rays");
+  });
+
   it("frees the old picture buffers on a new size, and keeps them on the same size", () => {
     const gl = fakeGl(), r = make(gl, 8, 0);
     const count = (verb) => gl.calls.filter((c) => c[0].startsWith(verb)).length;
@@ -283,7 +329,7 @@ describe("HumanoidRenderer", () => {
     assert.deepEqual(drawn, ["3 from 24", "6 from 0", "3 from 24", "3 from 24", "3 from 24"]);
     const order = gl.calls.map((c) => c[0]).filter((n) => ["drawElements", "words", "blitFramebuffer"].includes(n));
     assert.deepEqual(order.slice(-3), ["drawElements", "words", "blitFramebuffer"]);
-    assert.equal(gl.of("drawArrays").length, 2); // backdrop and finish, no mist
+    assert.equal(gl.of("drawArrays").length, 3); // backdrop, bright parts and finish, no mist
   });
 
   it("adds the mist only where a page asks for it", () => {
@@ -291,7 +337,7 @@ describe("HumanoidRenderer", () => {
     r.ensureSize(390, 844);
     gl.calls.length = 0;
     draw(r, { ...view, mist: [0.1, 0.5, 1] });
-    assert.equal(gl.of("drawArrays").length, 3);
+    assert.equal(gl.of("drawArrays").length, 4);
     near(gl.last("uniform3fv", "uMist")[0], [0.1, 0.5, 1]);
   });
 
@@ -433,6 +479,29 @@ describe("menu", () => {
     const rest = look(1, "pointerleave"), left = look(1, "pointerenter"), right = look(4, "pointerenter");
     assert.ok(left < rest - 0.15 && right > rest + 0.15, `faces ${left}, ${rest}, ${right}`);
     near(look(4, "pointerleave"), rest, 0.05);
+  });
+
+  it("holds the robot's pose on the way to the next word, then lets go without a jump", async () => {
+    const page = await openPage();
+    const shoulder = () => page.gl.last("bufferSubData", "UNIFORM_BUFFER")[1].slice(12 * 16 + 12, 12 * 16 + 15);
+    const others = () => page.word(4, "uInk")[0]; // 0 while the robot is on a word of the left side, 1 when it lets go
+    page.words[0].fire("pointerenter");
+    page.run(200);
+    for (const i of [0, 1, 2, 1, 0]) {
+      page.words[i].fire("pointerenter");
+      page.run(6);
+      page.words[i].fire("pointerleave");
+      page.run(15); // 0.25 s between two words
+      near(others(), 0, 0.01);
+    }
+    let worst = 0;
+    for (let i = 0; i < 200; i++) {
+      const at = shoulder();
+      page.run(1);
+      worst = Math.max(worst, Math.hypot(...shoulder().map((v, k) => v - at[k])));
+    }
+    near(others(), 1, 0.01);
+    assert.ok(worst < 0.01, `the shoulder jumps ${worst} m in one frame`);
   });
 
   it("wakes the lights behind the visor on a word", async () => {
@@ -691,7 +760,7 @@ describe("start", () => {
   it("starts all shaders before it waits for the robot, and waits for them after it", async () => {
     const page = await openPage();
     const order = page.gl.calls.map((c) => c[0]), robot = order.indexOf("robot");
-    assert.equal(order.slice(0, robot).filter((name) => name === "linkProgram").length, 6);
+    assert.equal(order.slice(0, robot).filter((name) => name === "linkProgram").length, 7);
     assert.ok(robot < order.findIndex((name) => name.startsWith("getProgram")));
     assert.equal(page.loads, 1);
   });

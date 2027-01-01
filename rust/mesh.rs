@@ -16,8 +16,10 @@ pub const STRIDE_F32: usize = 12;
 
 /// Material identifiers decoded directly in the WebGL2 PBR fragment shader.
 pub const MAT_PORCELAIN: f32 = 0.0; // Glossy white shell plates
+pub const MAT_STEEL: f32 = 1.0; // Polished steel of the shoulder joints and trims
+pub const MAT_BRUSHED: f32 = 2.0; // Brushed steel shoulder caps; the shader engraves them along uv.y
 pub const MAT_FABRIC: f32 = 3.0; // Matte black sleeve of the neck, waist, and ankles
-pub const MAT_VISOR: f32 = 4.0; // Black glass face; the shader draws the eyes behind it
+pub const MAT_VISOR: f32 = 4.0; // Black glass face; the shader draws the lines of light in its edge
 pub const MAT_GLOSS_BLACK: f32 = 5.0; // Polished black joints, hips, and hands
 pub const MAT_GRAPHITE_MATTE: f32 = 7.0; // Matte black cores, soles, and palms
 pub const MAT_FLOOR_CYC: f32 = 8.0; // Lab-in-heaven matte cyclorama floor
@@ -362,7 +364,7 @@ impl Mesh {
 
     /// Push a grid of `cols` x n samples and wind it to match its normals, so mirrored sides and
     /// either sweep direction need no special case.
-    fn push_grid(&mut self, cols: usize, bone: u32, mat: f32, g: &[Skin]) {
+    pub fn push_grid(&mut self, cols: usize, bone: u32, mat: f32, g: &[Skin]) {
         let base = self.vertex_count();
         let rows = g.len() / cols;
         for (k, s) in g.iter().enumerate() {
@@ -423,8 +425,9 @@ impl Mesh {
             let (sin, cos) = a.sin_cos();
             let sink = r * (1.0 - cos) + if k > ROLL { depth } else { 0.0 };
             let ao = if k > ROLL { 0.08 } else { 1.0 - 0.70 * sin * sin };
-            // The far half of the roll belongs to the gap: dark, so the line holds at a distance.
-            let seam = smoothstep(0.45, 1.0, a / FRAC_PI_2);
+            // The far half of the roll belongs to the gap: dark, so the line holds at a distance. A matte
+            // black roll is all gap: it is a pixel wide, and a highlight on it breaks up into dots.
+            let seam = if mat == MAT_GRAPHITE_MATTE { 1.0 } else { smoothstep(0.45, 1.0, a / FRAC_PI_2) };
             for &(p, n, o) in edge {
                 g.push(Skin {
                     p: p.add(o.scale(r * sin)).sub(n.scale(sink)),
@@ -435,6 +438,27 @@ impl Mesh {
             }
         }
         self.push_grid(edge.len(), bone, mat, &g);
+    }
+
+    /// Cut steel along an edge: flat bands between the folds `prof`, each so far off the shell and so far in
+    /// toward the frame. A flat band mirrors one part of the hall at a time, so it flashes when it turns.
+    pub fn add_facets(&mut self, edge: &[(Vec3, Vec3, Vec3)], bone: u32, prof: &[(f32, f32)]) {
+        for w in prof.windows(2) {
+            let (run, drop) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+            let l = run.hypot(drop);
+            let mut g = Vec::with_capacity(2 * edge.len());
+            for &(off, sink) in w {
+                // Deep walls belong to the gap.
+                let ao = 1.0 - 0.95 * smoothstep(0.003, 0.008, sink);
+                g.extend(edge.iter().map(|&(p, n, o)| Skin {
+                    p: p.add(o.scale(off)).sub(n.scale(sink)),
+                    n: n.scale(run / l).add(o.scale(drop / l)),
+                    ao,
+                    seam: 0.0,
+                }));
+            }
+            self.push_grid(edge.len(), bone, MAT_STEEL, &g);
+        }
     }
 
     /// Bakes how much of its open sky each vertex loses to other body parts into the ambient
@@ -533,15 +557,41 @@ mod tests {
         assert!(report.is_empty(), "{}", report.join("; "));
     }
 
-    /// The rim of a dome rolls off the edge by its radius, then runs straight in to the frame.
-    #[test]
-    fn rim_rolls_off_the_edge_and_turns_in() {
-        let mut m = Mesh::default();
+    /// Upper half of a ball. Returns its lower edge.
+    fn dome(m: &mut Mesh) -> Edge {
         let (_, edge) = m.add_skin(24, 8, 0, 0.0, Vec3::ZERO, |u, v| {
             let ((s, k), (sp, cp)) = ((u * TAU).sin_cos(), (v * FRAC_PI_2).sin_cos());
             let d = Vec3::new(sp * k, cp, sp * s);
             Skin { p: d.scale(0.03), n: d, ao: 1.0, seam: 0.0 }
         });
+        edge
+    }
+
+    /// Each band of cut steel is flat from fold to fold, and faces away from the body.
+    #[test]
+    fn facets_are_flat_and_face_out() {
+        let edge = dome(&mut Mesh::default());
+        let mut m = Mesh::default();
+        m.add_facets(&edge, 0, &[(0.0, 0.0), (0.0008, 0.0012), (0.0018, -0.0003), (0.0018, 0.0080)]);
+        let (bad, total, _) = winding(&m, Vec3::ZERO);
+        assert!(bad == 0 && total == 3 * 48, "{bad} of {total} triangles disagree with their normals");
+        let at = |v: &[f32], k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
+        for band in m.verts.chunks_exact(2 * edge.len() * STRIDE_F32) {
+            let (from, to) = band.split_at(band.len() / 2);
+            for (a, b) in from.chunks_exact(STRIDE_F32).zip(to.chunks_exact(STRIDE_F32)) {
+                let (n, way) = (at(a, 3), at(b, 0).sub(at(a, 0)));
+                assert!(n.dot(way).abs() < 1e-3 * way.len() && n.sub(at(b, 3)).len() < 1e-6, "the band is not flat: {n:?}");
+                assert!(n.dot(at(a, 0)) > 0.0, "the band faces the body: {n:?}");
+            }
+        }
+        assert!(m.verts[m.verts.len() - STRIDE_F32 + 9] < 0.1, "the gap wall is not dark");
+    }
+
+    /// The rim of a dome rolls off the edge by its radius, then runs straight in to the frame.
+    #[test]
+    fn rim_rolls_off_the_edge_and_turns_in() {
+        let mut m = Mesh::default();
+        let edge = dome(&mut m);
         let start = m.verts.len();
         m.add_rim(&edge, 0, 0.0, 0.002, 0.005);
         let (bad, total, _) = winding(&m, Vec3::ZERO);

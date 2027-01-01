@@ -85,7 +85,7 @@ pub extern "C" fn engine_bones_ptr(ptr: *const Engine) -> *const f32 {
     unsafe { (*ptr).bone_flat.as_ptr() }
 }
 
-/// Brightness of the eye lights, 0..1.
+/// Brightness of the lines of light in the visor, 0..1.
 #[no_mangle]
 pub extern "C" fn engine_pulse(ptr: *const Engine) -> f32 {
     unsafe { (*ptr).rig.telemetry_pulse }
@@ -153,6 +153,30 @@ mod tests {
         }
         assert!(yaw_left < -0.25, "head failed to turn left: {yaw_left}");
         assert!(yaw_right > 0.25, "head failed to turn right: {yaw_right}");
+    }
+
+    #[test]
+    fn every_joint_starts_gently_when_the_hovered_item_changes() {
+        // A joint without a spring turns all the way in one frame, and twitches under a quick pointer.
+        let look = |i: i32| if i < 0 { math::Vec3::new(0.0, 1.62, 2.2) } else { rig::TEST_LOOKS[0][i as usize] };
+        for (from, to) in (-1..6).flat_map(|a| (-1..6).map(move |b| (a, b))) {
+            let mut rig = Rig::new();
+            rig.set_hover(from);
+            rig.set_look(look(from));
+            for _ in 0..200 {
+                rig.step(1.0 / 60.0);
+            }
+            let before = rig.bones;
+            rig.set_hover(to);
+            rig.set_look(look(to));
+            rig.step(1.0 / 60.0);
+            for (i, (a, b)) in before.iter().zip(&rig.bones).enumerate() {
+                if [anatomy::B_EYE_L, anatomy::B_EYE_R].contains(&(i as u32)) { continue; } // these dart
+                let trace: f32 = [0, 1, 2, 4, 5, 6, 8, 9, 10].iter().map(|&k| a.m[k] * b.m[k]).sum();
+                let turn = ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees();
+                assert!(turn < 2.0, "bone {i} jumps {turn} degrees from item {from} to {to}");
+            }
+        }
     }
 
     #[test]

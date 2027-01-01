@@ -1,7 +1,7 @@
-//! Procedural humanoid mesh builder: full, rounded white shells over a black frame. Every plate is
-//! built in its own bone-local frame (origin = joint pivot) and ends in a rolled edge over a dark
-//! core, so the panel gaps are real geometry. Only the neck and waist sleeves flex: they blend
-//! along a chain of bones (`B_NECK_SKIN`, `B_WAIST_SKIN`).
+//! Procedural humanoid mesh builder: full, rounded white shells and steel shoulders over a black
+//! frame. Every plate is built in its own bone-local frame (origin = joint pivot) and ends in a
+//! rolled or cut edge over a dark core, so the panel gaps are real geometry. Only the neck and waist
+//! sleeves flex: they blend along a chain of bones (`B_NECK_SKIN`, `B_WAIST_SKIN`).
 
 use crate::math::{clamp, gauss, smoothstep, Mat4, Vec3};
 use crate::mesh::*;
@@ -67,11 +67,12 @@ pub const HEAD_OFF: Vec3 = Vec3::new(0.0, 0.024, 0.006);
 
 /// Centre of the helmet in head space.
 const HEAD_C: Vec3 = Vec3::new(0.0, 0.098, 0.014);
-/// Eye pivots behind the visor. The shader draws each light 24 mm in front of its pivot.
-pub const EYE_LOCAL_X: f32 = 0.034;
+/// Pivots of the gaze behind the visor. Their turn leads the lines of light in the edge of the glass, and their
+/// scale wakes them.
+pub const EYE_LOCAL_X: f32 = 0.0295;
 pub const EYE_LOCAL_Y: f32 = 0.112;
 pub const EYE_LOCAL_Z: f32 = 0.078;
-/// Front of the visor at eye height, where the gaze leaves the head.
+/// Front of the visor at the height of the pivots, where the gaze leaves the head.
 pub const VISOR_Z: f32 = 0.129;
 
 pub const CLAV_X: f32 = 0.044;
@@ -137,8 +138,8 @@ fn blockers() -> Vec<Blocker> {
         r,
     };
     let mut k = vec![
-        cap(B_HEAD, (0.0, 0.070, 0.020), (0.0, 0.115, 0.014), 0.104),
-        cap(B_NECK_SKIN, (0.0, 0.225, -0.016), (0.0, 0.270, -0.018), 0.066),
+        cap(B_HEAD, (0.0, 0.070, 0.020), (0.0, 0.115, 0.014), 0.094),
+        cap(B_NECK_SKIN, (0.0, 0.225, -0.016), (0.0, 0.270, -0.018), 0.060),
         cap(B_THORAX, (-0.070, -0.030, 0.006), (-0.070, 0.110, 0.006), 0.112),
         cap(B_THORAX, (0.070, -0.030, 0.006), (0.070, 0.110, 0.006), 0.112),
         cap(B_THORAX, (-0.045, -0.090, 0.0), (0.045, -0.090, 0.0), 0.085),
@@ -251,10 +252,15 @@ fn smax(a: f32, b: f32, k: f32) -> f32 {
 const ROLL: f32 = 0.0016;
 const SKIRT: f32 = 0.0055;
 
+/// Unit vectors that span the plane across `axis`.
+fn across(axis: Vec3) -> (Vec3, Vec3) {
+    let side = axis.cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::Z }).norm();
+    (side, side.cross(axis).norm())
+}
+
 /// Solid of revolution about `axis` through `(radius, height)` control points.
 fn add_turned(m: &mut Mesh, center: Vec3, axis: Vec3, bone: u32, mat: f32, segs: (usize, usize), prof: &[(f32, f32)]) {
-    let side = axis.cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::Z }).norm();
-    let fwd = side.cross(axis).norm();
+    let (side, fwd) = across(axis);
     let (r, h): (Vec<f32>, Vec<f32>) = prof.iter().copied().unzip();
     let top = h.iter().copied().fold(f32::MIN, f32::max);
     let at = |t: f32| (spline(&r, t), spline(&h, t));
@@ -271,6 +277,46 @@ fn add_turned(m: &mut Mesh, center: Vec3, axis: Vec3, bone: u32, mat: f32, segs:
             seam: 0.0,
         }
     });
+}
+
+/// Steel ring of flat bands about `axis` through `(radius, height)` folds.
+fn add_ring(m: &mut Mesh, center: Vec3, axis: Vec3, bone: u32, folds: &[(f32, f32)]) {
+    const SEGS: usize = 72;
+    let (side, fwd) = across(axis);
+    let edge: Vec<_> = (0..=SEGS)
+        .map(|i| {
+            let (s, c) = (i as f32 / SEGS as f32 * TAU).sin_cos();
+            (center, side.scale(c).add(fwd.scale(s)), axis)
+        })
+        .collect();
+    m.add_facets(&edge, bone, &folds.iter().map(|&(r, h)| (h, -r)).collect::<Vec<_>>());
+}
+
+/// Fluted steel ring about `axis`, like the bezel of a watch: `COUNT` ridges with flat flanks, from the height
+/// `h0` to `h1`. A plain bevel cuts both ends: one that the flutes broke up would glitter.
+fn add_bezel(m: &mut Mesh, center: Vec3, axis: Vec3, bone: u32, (valley, ridge): (f32, f32), h0: f32, h1: f32) {
+    const COUNT: usize = 90;
+    const CUT: f32 = 0.0016;
+    let (side, fwd) = across(axis);
+    let toward = |k: usize| {
+        let (s, c) = (k as f32 * PI / COUNT as f32).sin_cos();
+        side.scale(c).add(fwd.scale(s))
+    };
+    let skin = |d: Vec3, r: f32, h: f32, n: Vec3, ao: f32| Skin { p: center.add(d.scale(r)).add(axis.scale(h)), n, ao, seam: 0.0 };
+    for k in 0..2 * COUNT {
+        let (d0, d1) = (toward(k), toward(k + 1));
+        // The valleys are dark: their flanks face each other.
+        let (from, to) = if k % 2 == 0 { ((ridge, 1.0), (valley, 0.35)) } else { ((valley, 0.35), (ridge, 1.0)) };
+        let n = axis.cross(d1.scale(to.0).sub(d0.scale(from.0))).norm();
+        let n = n.scale(n.dot(d0).signum());
+        let flank = [h0 + CUT, h1 - CUT].map(|h| [skin(d0, from.0, h, n, from.1), skin(d1, to.0, h, n, to.1)]);
+        m.push_grid(2, bone, MAT_STEEL, &flank.into_iter().flatten().collect::<Vec<_>>());
+        for (h, end, lean) in [(h0, h0 + CUT, -1.0), (h1, h1 - CUT, 1.0)] {
+            let bevel = |d: Vec3, r: f32, h: f32| skin(d, r, h, d.add(axis.scale(lean)).norm(), 0.8);
+            let foot = valley - 0.0008;
+            m.push_grid(2, bone, MAT_STEEL, &[bevel(d0, foot, h), bevel(d1, foot, h), bevel(d0, from.0, end), bevel(d1, to.0, end)]);
+        }
+    }
 }
 
 /// White joint cover: a disc with a rounded shoulder and a sunk middle, on a black base.
@@ -293,7 +339,7 @@ fn add_puck(m: &mut Mesh, bone: u32, center: Vec3, axis: Vec3, r: f32) {
 /// an ellipsoid, narrower toward the chin, with the chin carried forward.
 fn head_at(d: Vec3) -> Vec3 {
     let low = smoothstep(0.10, -1.0, d.y);
-    let w = 0.1020 * (1.0 - 0.17 * low);
+    let w = 0.0875 * (1.0 - 0.27 * low);
     let l = 0.1180 * (1.0 - 0.13 * low);
     let h = if d.y > 0.0 { 0.126 } else { 0.122 };
     let full = (d.x.abs().powf(2.25) + d.y.abs().powf(2.25) + d.z.abs().powf(2.25)).powf(-1.0 / 2.25);
@@ -349,6 +395,29 @@ fn slerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a.scale(((1.0 - t) * w).sin()).add(b.scale((t * w).sin())).scale(1.0 / w.sin()).norm()
 }
 
+/// For the lines of light in the edge of the glass: uv.y of the visor becomes the metres in from that edge.
+fn measure_edge(verts: &mut [f32], cols: usize) {
+    const N: usize = 512;
+    let edge: Vec<Vec3> = (0..N).map(|i| head_at(visor_dir(i as f32 / N as f32 * TAU, 1.0, -GAP))).collect();
+    let way_in = |v: &[f32]| {
+        let p = Vec3::new(v[0], v[1], v[2]);
+        edge.iter().map(|e| p.sub(*e).len()).fold(f32::MAX, f32::min)
+    };
+    let mut off: Vec<f32> = verts.chunks_exact(STRIDE_F32).map(way_in).collect();
+    // Far in, a line would turn sharply at the corners of the glass. The first and the last column are one place.
+    for row in off.chunks_exact_mut(cols) {
+        for _ in 0..10 {
+            let was = row.to_vec();
+            for i in 0..cols {
+                row[i] = 0.5 * was[i] + 0.25 * (was[(i + cols - 2) % (cols - 1)] + was[(i + 1) % (cols - 1)]);
+            }
+        }
+    }
+    for (v, off) in verts.chunks_exact_mut(STRIDE_F32).zip(off) {
+        v[7] = off;
+    }
+}
+
 /// Helmet: a white shell around a black glass visor, both on one egg surface.
 fn build_head(m: &mut Mesh) {
     let on = |d: Vec3, sink: f32, ao: f32| {
@@ -362,7 +431,9 @@ fn build_head(m: &mut Mesh) {
         on(d, 0.0055 + 0.016 * smoothstep(0.50, 0.66, d.dot(NAPE)), 0.3)
     });
 
+    let glass = m.verts.len();
     let (_, rim) = m.add_skin(128, 20, B_HEAD, MAT_VISOR, HEAD_C, |u, v| on(visor_dir(u * TAU, v, -GAP), 0.0, 1.0));
+    measure_edge(&mut m.verts[glass..], 129);
     m.add_rim(&rim, B_HEAD, MAT_GRAPHITE_MATTE, ROLL, SKIRT);
 
     let band = |u: f32| -TIP + 2.0 * TIP * u;
@@ -397,14 +468,14 @@ fn build_neck(m: &mut Mesh) {
             let t = collar_t(a) - back;
             torso_at(a, t).sub(torso_normal(a, t).scale(sink))
         };
-        let (base, edge) = (ring(a, 0.232, -0.018, 0.0700, 0.0735), collar(0.0, 0.0045));
+        let (base, edge) = (ring(a, 0.232, -0.018, 0.0620, 0.0720), collar(0.0, 0.0045));
         [
             under(-0.12, 0.0070),
             under(0.00, 0.0036),
             under(0.14, 0.0026),
             under(0.30, 0.0040),
-            under(0.30, 0.0040).lerp(ring(a, 0.254, -0.022, 0.0670, 0.0720), 0.62),
-            ring(a, 0.247, -0.021, 0.0665, 0.0712),
+            under(0.30, 0.0040).lerp(ring(a, 0.254, -0.022, 0.0585, 0.0700), 0.62),
+            ring(a, 0.247, -0.021, 0.0580, 0.0692),
             base,
             base.lerp(edge, 0.62),
             edge,
@@ -493,6 +564,9 @@ fn build_torso(m: &mut Mesh) {
             Skin { p: mirror(torso_at(a, t)), n: mirror(torso_normal(a, t)), ao: 1.0, seam: 0.0 }
         });
         m.add_rim(&hole, B_THORAX, MAT_PORCELAIN, 0.0070, 0.006);
+        // Steel piping where the shell ends.
+        let lip: Vec<_> = hole.iter().map(|&(p, n, o)| (p.add(o.scale(0.0070)).sub(n.scale(0.0076)), o, n.scale(-1.0))).collect();
+        m.add_facets(&lip, B_THORAX, &[(0.0, 0.0), (0.0006, -0.0012), (0.0024, -0.0012), (0.0030, 0.0)]);
         m.add_rim(&rest[..=SIDES[0]], B_THORAX, MAT_PORCELAIN, 0.0020, 0.006);
         let hem = SIDES[0] + SIDES[1];
         m.add_rim(&rest[hem..=hem + SIDES[2]], B_THORAX, MAT_PORCELAIN, 0.0020, 0.008);
@@ -630,23 +704,46 @@ struct Cap {
 }
 
 impl Cap {
+    const COLS: usize = 128;
+
     fn at(&self, side: f32, x: f32, z: f32) -> Vec3 {
         let rho = x.hypot(z);
         let k = if rho > 1e-4 { spline(&self.r, rho) / rho } else { self.r[1] * 8.0 };
         Vec3::new(side * x * k, spline(&self.y, rho), z * k * self.depth)
     }
 
-    fn build(&self, m: &mut Mesh, side: f32, bone: u32) {
+    /// The bare shell. Returns the edge of the opening and the lower hem.
+    fn shell(&self, m: &mut Mesh, side: f32, bone: u32, mat: f32) -> (Edge, Edge) {
         let (hx, ha, hb) = self.hole;
         let at = |x: f32, z: f32| self.at(side, x, z);
-        let (hole, hem) = m.add_skin(128, 32, bone, MAT_PORCELAIN, Vec3::new(0.0, self.y[5], 0.0), |u, v| {
+        m.add_skin(Self::COLS, 32, bone, mat, Vec3::new(0.0, self.y[5], 0.0), |u, v| {
             let (s, c) = (u * TAU).sin_cos();
             let (x0, z0) = (hx + ha * c, hb * s);
             let (x, z) = (x0 + (c - x0) * v, z0 + (s - z0) * v);
             Skin { p: at(x, z), n: normal_at(&at, x, z), ao: 1.0, seam: 0.0 }
-        });
+        })
+    }
+
+    /// White lacquer with rolled edges.
+    fn white(&self, m: &mut Mesh, side: f32, bone: u32) {
+        let (hole, hem) = self.shell(m, side, bone, MAT_PORCELAIN);
         m.add_rim(&hole, bone, MAT_PORCELAIN, 0.0020, 0.013);
         m.add_rim(&hem, bone, MAT_PORCELAIN, ROLL, SKIRT);
+    }
+
+    /// Brushed steel with a polished bevel around the opening and a polished band along the hem.
+    fn steel(&self, m: &mut Mesh, side: f32, bone: u32) {
+        let first = m.vertex_count() as usize;
+        let (hole, hem) = self.shell(m, side, bone, MAT_BRUSHED);
+        // The brush and the engraving follow uv.y: the metres from the opening, down each column of the grid.
+        let g = &mut m.verts[first * STRIDE_F32..];
+        for k in 0..g.len() / STRIDE_F32 {
+            let at = |k: usize| Vec3::new(g[k * STRIDE_F32], g[k * STRIDE_F32 + 1], g[k * STRIDE_F32 + 2]);
+            let up = k.checked_sub(Self::COLS + 1);
+            g[k * STRIDE_F32 + 7] = up.map_or(0.0, |up| g[up * STRIDE_F32 + 7] + at(k).sub(at(up)).len());
+        }
+        m.add_facets(&hole, bone, &[(0.0, 0.0), (0.0004, -0.0006), (0.0030, 0.0012), (0.0034, 0.0130)]);
+        m.add_facets(&hem, bone, &[(0.0, 0.0), (0.0008, 0.0012), (0.0018, -0.0003), (0.0032, -0.0003), (0.0042, 0.0010), (0.0042, 0.0080)]);
     }
 }
 
@@ -674,7 +771,7 @@ fn build_arms(m: &mut Mesh) {
     };
     const SHOULDER: Cap = Cap {
         r: [0.0, 0.0225, 0.0436, 0.0604, 0.0704, 0.0744, 0.0732, 0.0685, 0.0630],
-        y: [0.0735, 0.0735, 0.0628, 0.0438, 0.0176, -0.0150, -0.0515, -0.0880, -0.1240],
+        y: [0.0735, 0.0735, 0.0628, 0.0438, 0.0176, -0.0150, -0.0515, -0.0870, -0.1215],
         depth: 0.96,
         hole: (-0.42, 0.28, 0.46),
     };
@@ -687,16 +784,21 @@ fn build_arms(m: &mut Mesh) {
     ] {
         let out = Vec3::new(side, 0.0, 0.0);
 
-        // Shoulder drive: a polished rotor out of the torso dish, against the ball under the cap.
+        // Shoulder drive: a black rotor out of the torso dish, against the ball under the cap. It carries a fluted
+        // steel bezel between two fine rings.
         let joint = Vec3::new(side * SHOULDER_FROM_CLAV_X, SHOULDER_FROM_CLAV_Y, SHOULDER_FROM_CLAV_Z);
-        add_turned(m, joint, out.scale(-1.0), b_cl, MAT_GLOSS_BLACK, (64, 20), &[
-            (0.0400, 0.036), (0.0440, 0.037), (0.0500, 0.0375), (0.0555, 0.0390), (0.0580, 0.0430), (0.0585, 0.0500),
-            (0.0585, 0.0620), (0.0585, 0.0740), (0.0585, 0.0860), (0.0585, 0.1000),
+        let inward = out.scale(-1.0);
+        add_turned(m, joint, inward, b_cl, MAT_GLOSS_BLACK, (64, 14), &[
+            (0.0400, 0.036), (0.0500, 0.037), (0.0530, 0.040), (0.0535, 0.050), (0.0535, 0.066), (0.0535, 0.083), (0.0535, 0.100),
         ]);
+        add_bezel(m, joint, inward, b_cl, (0.0558, 0.0577), 0.0580, 0.0710);
+        for h in [0.0510, 0.0800] {
+            add_ring(m, joint, inward, b_cl, &[(0.0533, h), (0.0549, h + 0.0008), (0.0549, h + 0.0022), (0.0533, h + 0.0030)]);
+        }
         m.add_ellipsoid(Vec3::ZERO, Vec3::new(0.0660, 0.0665, 0.0645), 48, 28, MAT_GLOSS_BLACK, 0.85, b_up, 0.0);
 
         // Upper arm.
-        SHOULDER.build(m, side, b_up);
+        SHOULDER.steel(m, side, b_up);
         let elbow = -UPPER_ARM_LEN;
         UPPER.plate(m, b_up, (80, 12), |_| -0.1294, |a| elbow + hinge_hem(UPPER.at(a, elbow + 0.040, 0.0), ELBOW_R, 0.030));
         UPPER.core(m, b_up, |_| -0.080, |a| elbow + hinge_hem(UPPER.at(a, elbow + 0.040, 0.0), FORK_R, 0.021));
@@ -830,7 +932,7 @@ fn build_legs(m: &mut Mesh) {
     ] {
         // Hip ball and thigh.
         m.add_ellipsoid(Vec3::new(0.0, -0.036, 0.0), Vec3::new(0.0815, 0.0750, 0.0830), 40, 24, MAT_GLOSS_BLACK, 0.70, b_th, 0.0);
-        HIP.build(m, side, b_th);
+        HIP.white(m, side, b_th);
         let knee = -THIGH_LEN;
         THIGH.plate(m, b_th, (96, 18), |_| -0.1344, |a| knee + hinge_hem(THIGH.at(a, knee + 0.050, 0.0), KNEE_R, 0.044));
         THIGH.core(m, b_th, |_| -0.080, |a| knee + hinge_hem(THIGH.at(a, knee + 0.050, 0.0), FORK_R, 0.033));
@@ -987,7 +1089,7 @@ mod tests {
             .map(|v| (v[10] as u32, v[8], Vec3::new(v[0], v[1], v[2])))
             .filter(|&(b, mat, _)| match part_of(b) {
                 B_HEAD | B_FOREARM_L | B_FOREARM_R | B_HAND_L | B_HAND_R => true,
-                B_UPPER_ARM_L | B_UPPER_ARM_R => mat == MAT_PORCELAIN,
+                B_UPPER_ARM_L | B_UPPER_ARM_R => [MAT_PORCELAIN, MAT_STEEL, MAT_BRUSHED].contains(&mat),
                 _ => false,
             })
             .map(|(b, _, p)| (b, p))
@@ -1005,6 +1107,39 @@ mod tests {
         });
         let hits: Vec<_> = worst.iter().filter(|w| *w.1 > 0.0).collect();
         assert!(hits.is_empty(), "(part, item) and depth in metres: {hits:?}");
+    }
+
+    /// The lines of light follow the way in from the edge of the glass. A jump in it would tear them.
+    #[test]
+    fn the_visor_knows_the_way_to_its_edge() {
+        let m = build_humanoid_mesh(&Rig::new().bones);
+        let glass: Vec<&[f32]> = m.verts.chunks_exact(STRIDE_F32).filter(|v| v[8] == MAT_VISOR).collect();
+        assert!(glass[..129].iter().all(|v| v[7] > 0.06), "the middle lies at the edge");
+        assert!(glass[glass.len() - 129..].iter().all(|v| v[7] < 1e-3), "the edge lies inside");
+        for (a, b) in glass.iter().zip(&glass[1..]).chain(glass.iter().zip(&glass[129..])) {
+            let way = Vec3::new(a[0] - b[0], a[1] - b[1], a[2] - b[2]).len();
+            assert!((a[7] - b[7]).abs() < 1.05 * way + 1e-4, "{} m and {} m in, but {way} m apart", a[7], b[7]);
+        }
+    }
+
+    /// The grooves in the shoulder caps follow the way from the opening for the arm joint.
+    #[test]
+    fn the_shoulder_caps_know_the_way_from_their_opening() {
+        let m = build_humanoid_mesh(&Rig::new().bones);
+        let steel: Vec<&[f32]> = m.verts.chunks_exact(STRIDE_F32).filter(|v| v[8] == MAT_BRUSHED).collect();
+        const ROW: usize = Cap::COLS + 1;
+        assert_eq!(steel.len(), 2 * 33 * ROW, "one cap on each side");
+        let way = |a: &[f32], b: &[f32]| Vec3::new(a[0] - b[0], a[1] - b[1], a[2] - b[2]).len();
+        for cap in steel.chunks_exact(33 * ROW) {
+            assert!(cap[..ROW].iter().all(|v| v[7] == 0.0), "the way starts past the opening");
+            for (k, v) in cap.iter().enumerate().skip(ROW) {
+                let up = cap[k - ROW];
+                assert!((v[7] - up[7] - way(v, up)).abs() < 1e-5, "vertex {k}: {} m after {} m", v[7], up[7]);
+                // Around the opening, where the grooves run, the way changes slowly.
+                let side = cap[k - 1];
+                assert!(k % ROW == 0 || v[7] > 0.036 || (v[7] - side[7]).abs() < 0.5 * way(v, side) + 1e-5, "vertex {k} tears a groove");
+            }
+        }
     }
 
     /// Neighbours in a sleeve chain must carry the joint between them to one place, or the sleeve tears.

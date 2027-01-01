@@ -237,7 +237,7 @@ export class Words {
         if (pass === this.wall) {
           const high = front - THICK / 2 - WALL;
           gl.uniform1f(u.uZ, WALL);
-          gl.uniform4f(u.uShadow, -0.45 * high, -1.2 * high, 0.02 + 0.6 * high, show * (0.34 - 0.14 * Math.max(w.rise, 0)));
+          gl.uniform4f(u.uShadow, -0.45 * high, -1.2 * high, 0.02 + 0.6 * high, show * (0.13 - 0.05 * Math.max(w.rise, 0)));
         } else {
           gl.uniform1f(u.uZ, front);
           gl.uniform3f(u.uInk, w.ink, w.left ? half : -half, (w.left ? -0.5 : 0.5) / half);

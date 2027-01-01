@@ -14,12 +14,12 @@ const SPECS = [
   },
   {
     title: "Perception",
-    body: "Hovering triggers an authentic vestibulo-ocular sequence: two lights behind the black visor wake, blink, and dart ahead with micro-saccades, then hold the target while the helmet turns in to meet it.",
+    body: "Hovering triggers an authentic vestibulo-ocular sequence: six lines of light in the edge of the black visor wake and run ahead of the turn, then fan out toward you and hold while the helmet settles on its target.",
     metrics: [
-      ["Eye Lead Omega", "26.0 rad/s"],
-      ["Blink Cadence", "2.6 - 6.4 s"],
+      ["Gaze Lead Omega", "26.0 rad/s"],
+      ["Light Lines", "6 Edge Contours"],
       ["Visor", "Smoked Black Glass"],
-      ["Light Aperture", "45% Rest / 100% Lock"],
+      ["Line Spread", "1.1 - 6.2 mm"],
     ],
   },
   {
@@ -44,10 +44,10 @@ const SPECS = [
   },
   {
     title: "Material",
-    body: "Cook-Torrance GGX shading pairs satin white shells with a thin clearcoat. The visor and the polished black joints mirror a hall of tall arched windows, while matte black sleeves absorb the light between them.",
+    body: "White lacquer, black glass, and brushed steel all mirror one hall of arched windows and ceiling lamps, each as sharply as its own skin allows. Matte black sleeves absorb the light between them.",
     metrics: [
       ["Shadow Map", "1024 px Soft PCF"],
-      ["Reflection", "Analytical Studio IBL"],
+      ["Reflection", "512 px Baked Cube Map"],
       ["Floor Optics", "Stencil Planar Mirror"],
       ["Tone Mapping", "Monochrome ACES"],
     ],
@@ -190,6 +190,7 @@ async function boot() {
   let active = -1;           // the item the robot looks at
   let opener = null;         // takes the focus back when its text closes
   let pointer = null;
+  let letGo;                 // timer: the pointer has left a word
 
   function update() {
     active = openIdx >= 0 ? openIdx : hoveredIdx;
@@ -197,6 +198,7 @@ async function boot() {
   }
 
   function applyHover(idx) {
+    clearTimeout(letGo);
     hoveredIdx = idx;
     update();
   }
@@ -237,7 +239,8 @@ async function boot() {
   closeButton.addEventListener("click", (e) => { if (e.detail < 2) closeSpec(); });
   menuButtons.forEach((btn, i) => {
     btn.addEventListener("pointerenter", () => applyHover(i));
-    btn.addEventListener("pointerleave", () => applyHover(-1));
+    // Long enough to reach the next word: the robot glides there and does not drop its pose on the way.
+    btn.addEventListener("pointerleave", () => { letGo = setTimeout(applyHover, 300, -1); });
     btn.addEventListener("focus", () => applyHover(i));
     btn.addEventListener("blur", () => applyHover(-1));
     btn.addEventListener("click", (e) => openSpec(i, e.detail === 0));

@@ -1,6 +1,6 @@
 //! Extensive hierarchical biomechanical kinematics engine.
 //! Hovering any of the 6 flanking menu items triggers a layered multi-stage gaze sequence:
-//!   1. The two lights behind the visor wake, dart ahead, and blink on the switch
+//!   1. The lines of light in the edge of the visor wake, run ahead of the turn, and fan out
 //!   2. The helmet turns, tilts, and settles; the black neck sleeve twists with it
 //!   3. Delayed torso twist over the pleated waist
 //!   4. Asymmetric shoulder rise and a poised near arm + staggered wave through 15 finger joints
@@ -63,20 +63,14 @@ pub struct Rig {
     pub look: Vec3,
 
     head_eye_world: Vec3,
-    /// Brightness of the eye lights, 0..1.
+    /// Brightness of the lines of light in the visor, 0..1.
     pub telemetry_pulse: f32,
 
-    // --- Critically damped spring banks (fast eyes -> medium head -> heavy torso -> slow weight) ---
+    // --- Critically damped spring banks (fast gaze -> medium head -> heavy torso -> slow weight) ---
     eye_yaw: Spring,
     eye_pitch: Spring,
-    /// 0 = lights asleep behind the visor, 1 = wide awake.
-    eye_open: Spring,
-    blink_val: f32,
-    next_blink: f32,
-    blink_timer: f32,
-    micro_sacc_timer: f32,
-    micro_sacc_x: f32,
-    micro_sacc_y: f32,
+    /// 0 = the lines of light run close together, 1 = they fan out.
+    wake: Spring,
 
     head_yaw: Spring,
     head_pitch: Spring,
@@ -98,6 +92,9 @@ pub struct Rig {
 
     clav_l_lift: Spring,
     clav_r_lift: Spring,
+    /// Turn of the shoulder blades and of the wrists, left and right.
+    scap_yaw: [Spring; 2],
+    wrist_yaw: [Spring; 2],
 
     arm_l_pitch: Spring,
     arm_l_roll: Spring,
@@ -120,8 +117,6 @@ pub struct Rig {
     focus_y: Spring,
     focus_z: Spring,
     hover_elapsed: f32,
-    last_hover: i32,
-    rng_state: u32,
 }
 
 impl Rig {
@@ -145,16 +140,10 @@ impl Rig {
             head_eye_world: Vec3::new(0.0, 1.62, 0.08),
             telemetry_pulse: 0.35,
 
-            // Eyes snap first (omega 26)
+            // The gaze snaps first (omega 26)
             eye_yaw: Spring::new(0.0, 26.0, 0.92),
             eye_pitch: Spring::new(0.0, 26.0, 0.92),
-            eye_open: Spring::new(0.45, 13.0, 0.72),
-            blink_val: 0.0,
-            next_blink: 2.8,
-            blink_timer: -1.0,
-            micro_sacc_timer: 1.1,
-            micro_sacc_x: 0.0,
-            micro_sacc_y: 0.0,
+            wake: Spring::new(0.0, 13.0, 0.72),
 
             // Head follows crisply with slight expressive settle (zeta 0.82)
             head_yaw: Spring::new(0.0, 10.5, 0.82),
@@ -180,6 +169,8 @@ impl Rig {
 
             clav_l_lift: Spring::new(0.0, 6.2, 0.86),
             clav_r_lift: Spring::new(0.0, 6.2, 0.86),
+            scap_yaw: [Spring::new(0.0, 6.2, 0.86); 2],
+            wrist_yaw: [Spring::new(0.0, 6.0, 0.84); 2],
 
             arm_l_pitch: Spring::new(0.03, 4.4, 0.86),
             arm_l_roll: Spring::new(-0.19, 4.6, 0.88),
@@ -203,21 +194,9 @@ impl Rig {
             focus_y: Spring::new(1.62, 14.0, 0.90),
             focus_z: Spring::new(2.2, 14.0, 0.90),
             hover_elapsed: 0.0,
-            last_hover: -1,
-            rng_state: 0x9E37_79B9,
         };
         rig.step(0.016);
         rig
-    }
-
-    #[inline]
-    fn rand01(&mut self) -> f32 {
-        let mut x = self.rng_state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng_state = x;
-        (x as f32) / (u32::MAX as f32)
     }
 
     pub fn set_hover(&mut self, index: i32) {
@@ -225,11 +204,6 @@ impl Rig {
         if clamped != self.hover_index {
             self.hover_index = clamped;
             self.hover_elapsed = 0.0;
-            // Trigger crisp subtle transition blink on large gaze switches (real human physiology!)
-            if clamped != self.last_hover && clamped >= 0 && self.blink_timer < 0.0 {
-                self.blink_timer = 0.0;
-            }
-            self.last_hover = clamped;
         }
     }
 
@@ -245,42 +219,9 @@ impl Rig {
         self.time += dt;
         self.hover_elapsed += dt;
 
-        // --- Spontaneous physiological breathing & micro-saccades ---
+        // --- Spontaneous physiological breathing ---
         let breath = (self.time * 1.18).sin() * 0.5 + 0.5;
         let breath_slow = (self.time * 0.42).sin();
-
-        self.micro_sacc_timer -= dt;
-        if self.micro_sacc_timer <= 0.0 {
-            self.micro_sacc_timer = 0.7 + self.rand01() * 1.9;
-            self.micro_sacc_x = (self.rand01() - 0.5) * 0.022;
-            self.micro_sacc_y = (self.rand01() - 0.5) * 0.015;
-        }
-
-        // --- Natural blink envelope (fast close, soft open) ---
-        if self.blink_timer < 0.0 {
-            self.next_blink -= dt;
-            if self.next_blink <= 0.0 {
-                self.blink_timer = 0.0;
-                self.next_blink = 2.6 + self.rand01() * 3.8;
-            }
-        }
-        if self.blink_timer >= 0.0 {
-            self.blink_timer += dt;
-            let close_t = 0.068;
-            let hold_t = 0.032;
-            let open_t = 0.145;
-            if self.blink_timer < close_t {
-                self.blink_val = (self.blink_timer / close_t).powf(0.75);
-            } else if self.blink_timer < close_t + hold_t {
-                self.blink_val = 1.0;
-            } else if self.blink_timer < close_t + hold_t + open_t {
-                let u = (self.blink_timer - close_t - hold_t) / open_t;
-                self.blink_val = (1.0 - u).powf(1.55);
-            } else {
-                self.blink_val = 0.0;
-                self.blink_timer = -1.0;
-            }
-        }
 
         // --- Glide to the point to look at ---
         let hovering = self.hover_index >= 0;
@@ -298,7 +239,7 @@ impl Rig {
         let side_sign = if is_left { -1.0f32 } else { 1.0f32 };
         let hover_amt = if hovering { 1.0 } else { 0.0 };
 
-        // --- Distribute kinematics across the chain: eyes -> head -> neck -> thorax -> abdomen ---
+        // --- Distribute kinematics across the chain: gaze -> head -> neck -> thorax -> abdomen ---
         let t_yaw = clamp(total_yaw * 0.30, -0.34, 0.34);
         let t_pitch = clamp(total_pitch * 0.16, -0.10, 0.12) + breath * 0.022;
         let t_roll = clamp(-total_yaw * 0.08, -0.09, 0.09);
@@ -316,7 +257,7 @@ impl Rig {
         let h_pitch_tgt = clamp(total_pitch - n_pitch_tgt - t_pitch, -0.38, 0.34);
         let h_roll_tgt = roll_bias * 0.72 + clamp(-total_yaw * 0.06, -0.08, 0.08);
 
-        // Step springs (eyes dart instantly with micro-saccade; body carries graceful inertia)
+        // Step springs (the gaze darts ahead; body carries graceful inertia)
         let ab_yaw = self.ab_yaw.step(a_yaw, dt);
         let ab_pitch = self.ab_pitch.step(a_pitch, dt);
         let thorax_yaw = self.thorax_yaw.step(t_yaw, dt);
@@ -331,16 +272,15 @@ impl Rig {
         let head_pitch = self.head_pitch.step(h_pitch_tgt, dt);
         let head_roll = self.head_roll.step(h_roll_tgt, dt);
 
-        // Eyes absorb remaining instantaneous target angle (true vestibulo-ocular reflex!)
+        // The gaze absorbs the remaining target angle at once (true vestibulo-ocular reflex!)
         let achieved_yaw = thorax_yaw + neck_yaw + head_yaw;
         let achieved_pitch = thorax_pitch + neck_pitch + head_pitch;
-        let eye_yaw_tgt = clamp(total_yaw - achieved_yaw + self.micro_sacc_x, -0.44, 0.44);
-        let eye_pitch_tgt = clamp(total_pitch - achieved_pitch + self.micro_sacc_y, -0.30, 0.28);
+        let eye_yaw_tgt = clamp(total_yaw - achieved_yaw, -0.44, 0.44);
+        let eye_pitch_tgt = clamp(total_pitch - achieved_pitch, -0.30, 0.28);
         let eye_yaw = self.eye_yaw.step(eye_yaw_tgt, dt);
         let eye_pitch = self.eye_pitch.step(eye_pitch_tgt, dt);
 
-        // The lights rest small and dim, and open wide on a target.
-        let eye_open = self.eye_open.step(if hovering { 1.0 } else { 0.45 - 0.05 * breath }, dt);
+        let wake = self.wake.step(hover_amt, dt);
 
         // Gaze lock & monochrome light pulse
         let angular_err = (total_yaw - achieved_yaw).abs() + (total_pitch - achieved_pitch).abs();
@@ -440,18 +380,15 @@ impl Rig {
             .mul(Mat4::euler_yxz(head_yaw, head_pitch, head_roll));
         b[B_HEAD as usize] = head_m;
 
-        // World point on the visor midway between the eyes: the gaze starts here
+        // World point on the visor midway between the pivots: the gaze starts here
         self.head_eye_world = head_m.transform_point(Vec3::new(0.0, EYE_LOCAL_Y, VISOR_Z));
 
-        // Eye lights: the rotation carries the gaze, the scale carries waking and blinking
-        let eye_rot = Mat4::euler_yxz(eye_yaw, eye_pitch, 0.0);
-        let open = eye_open.max(0.05);
-        let lid = (1.0 - 0.94 * self.blink_val).max(0.06);
+        // Gaze pivots: the rotation leads the lines of light, the scale wakes them
+        let gaze = Mat4::euler_yxz(eye_yaw, eye_pitch, 0.0).mul(Mat4::scale(Vec3::new(wake, wake, 1.0)));
         for (side, b_eye) in [(-1.0f32, B_EYE_L), (1.0, B_EYE_R)] {
             b[b_eye as usize] = head_m
                 .mul(Mat4::translate(Vec3::new(side * EYE_LOCAL_X, EYE_LOCAL_Y, EYE_LOCAL_Z)))
-                .mul(eye_rot)
-                .mul(Mat4::scale(Vec3::new(open, open * lid, 1.0)));
+                .mul(gaze);
         }
 
         // Sleeve chains: every bone of a chain maps rest positions in the first bone's frame
@@ -473,7 +410,8 @@ impl Rig {
             (1.0f32, B_CLAV_R, clav_r, B_UPPER_ARM_R, a_rp, a_rr, B_FOREARM_R, el_r, B_HAND_R, wr_r, B_FINGERS_R, fc_r, spread_r),
         ] {
             let is_near = (side < 0.0 && l_near) || (side > 0.0 && r_near);
-            let scap_yaw = if is_near { side * 0.14 } else if hovering { -side * 0.06 } else { 0.0 };
+            let k = (side > 0.0) as usize;
+            let scap_yaw = self.scap_yaw[k].step(if is_near { side * 0.14 } else { -side * 0.06 * hover_amt }, dt);
             let clav_m = thorax_m
                 .mul(Mat4::translate(Vec3::new(side * CLAV_X, CLAV_Y, CLAV_Z)))
                 .mul(Mat4::euler_yxz(scap_yaw, 0.0, -side * clav_lift));
@@ -489,7 +427,7 @@ impl Rig {
                 .mul(Mat4::rot_x(-el));
             b[b_fo as usize] = fo_m;
 
-            let wrist_yaw = if is_near { -side * (0.24 + 0.06 * tier) } else { 0.0 };
+            let wrist_yaw = self.wrist_yaw[k].step(if is_near { -side * (0.24 + 0.06 * tier) } else { 0.0 }, dt);
             let ha_m = fo_m
                 .mul(Mat4::translate(Vec3::new(0.0, -FOREARM_LEN, 0.0)))
                 .mul(Mat4::euler_yxz(wrist_yaw, wr, -side * 0.10));
