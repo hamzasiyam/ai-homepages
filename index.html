@@ -41,10 +41,15 @@
 
   <!-- The text of an item, on the wall beside the robot. The clicked word flies in as its title. -->
   <section id="spec" class="spec" aria-labelledby="spec-title" inert>
-    <h2 class="spec-title"><span id="spec-title">Architecture</span></h2>
-    <p id="spec-body" class="spec-body"></p>
-    <dl id="spec-metrics" class="spec-metrics"></dl>
-    <button type="button" id="spec-close" class="spec-close">Close</button>
+    <div id="spec-text" class="spec-text">
+      <h2 class="spec-title"><span id="spec-title">Architecture</span></h2>
+      <p id="spec-body" class="spec-body"></p>
+      <dl id="spec-metrics" class="spec-metrics"></dl>
+    </div>
+    <button type="button" id="spec-close" class="spec-close" aria-label="Back to the menu">
+      <svg viewBox="-48 -6 48 12" aria-hidden="true"><path class="shaft" d="M0 0h-47" /><path class="head" d="m-42-5-5 5 5 5" /></svg>
+      <span>Back</span>
+    </button>
   </section>
 
   <script type="module" src="./main.js"></script>

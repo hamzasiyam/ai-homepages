@@ -363,10 +363,9 @@ float evalPanels(vec3 p, float boneF, float aa) {
   float ax = abs(p.x);
   float cut = 1.0;  // distance to the nearest line
   if (b == 4 && p.z > 0.0) {
-    // Chest: a line from each arm opening forward and down to the hem, and a small hatch.
+    // Chest: a line from each arm opening forward and down to the hem.
     vec2 q = 0.052 - vec2(ax - 0.098, 0.036 - p.y);
     cut = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.052;
-    cut = min(abs(cut), abs(boxLine(p.xy - vec2(0.056, -0.078), vec2(0.0130, 0.0210), 0.005)));
   } else if (b == 4) {
     // Back: service hatch over a spine line.
     cut = abs(boxLine(p.xy - vec2(0.0, 0.082), vec2(0.064, 0.078), 0.024));

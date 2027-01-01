@@ -11,9 +11,9 @@
 
 :root {
   --bg: #f4f5f7;
-  --ink: #0e1013;
+  --ink: #1a1a1c; /* the black of the visor */
   --margin: clamp(24px, 4.5vw, 96px);
-  --word: clamp(24px, min(3.7vw, 8vh), 96px);
+  --word: clamp(24px, 2.6 * min(1vw, 1.9vh), 96px); /* a fixed share of the robot: viewAt in main.js has the same 1.9 */
 }
 
 *,
@@ -60,40 +60,45 @@ button {
   cursor: grabbing;
 }
 
-/* Three words on each side */
+/* Three words on each side, on a ring around the robot: --in is how far a word stands in from the margin. */
 .menu-rail {
   position: fixed;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: clamp(8px, 7.5vh, 96px);
+  gap: 17vh;
   z-index: 10;
+  pointer-events: none;
 }
 
 .menu-left {
   left: var(--margin);
+  align-items: flex-start;
 }
 
 .menu-right {
   right: var(--margin);
+  align-items: flex-end;
 }
 
 .menu-item {
+  --in: min(4.5vw, 9vh);
   display: block;
-  padding: 0.5em 0;
+  margin: 0 calc(var(--in) - 0.3em);
+  padding: 0.5em 0.3em;
   font-size: var(--word);
   line-height: 1.3;
-  text-align: left;
+  pointer-events: auto;
 }
 
-.menu-right .menu-item {
-  text-align: right;
+.menu-item:nth-child(2) {
+  --in: 0px;
 }
 
 .item-label,
 .spec-title {
-  font-weight: 500;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -102,7 +107,7 @@ button {
   color: transparent;
 }
 
-/* A raised word already answers the keyboard: it steps forward and lights up. */
+/* A raised word already answers the keyboard: it steps forward and the others turn white. */
 .has-words .menu-item:focus-visible {
   outline: none;
 }
@@ -126,10 +131,13 @@ button {
   right: var(--margin);
   width: min(23.5em, 36vw);
   max-height: 100%;
-  padding: 20px 0;
-  overflow: hidden auto;
+  padding: 24px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   transform: translateY(-50%);
   font-size: clamp(17px, 1.2vw, 28px);
+  font-weight: 450;
   z-index: 20;
   visibility: hidden;
   transition: visibility 0s 200ms;
@@ -145,9 +153,19 @@ button {
   transition-delay: 0s;
 }
 
+/* In a low window the text scrolls and the button stays */
+.spec-text {
+  width: 100%;
+  min-height: 0;
+  padding-bottom: 1.2em;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: #9a9ca0 transparent;
+}
+
 .spec-title {
   margin: 0;
-  font-size: min(4.3em, 6.6vw);
+  font-size: min(3.1em, 4.8vw);
   line-height: 1.25;
 }
 
@@ -159,7 +177,9 @@ button {
   transition: opacity 200ms ease, transform 200ms ease;
 }
 
-.spec.is-open > * {
+.spec.is-open .spec-body,
+.spec.is-open .spec-metrics,
+.spec.is-open .spec-close {
   opacity: 1;
   transform: none;
   transition-duration: 620ms;
@@ -172,7 +192,6 @@ button {
 
 .spec-body {
   margin: 0.7em 0 0;
-  font-weight: 450;
   line-height: 1.55;
 }
 
@@ -189,23 +208,67 @@ button {
   font-weight: 600;
 }
 
+/* A long thin arrow and a word, straight on the wall. Under the pointer the arrow reaches further back. */
 .spec-close {
-  margin-top: 1.5em;
-  padding: 0.3em 0;
-  font-weight: 600;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.8em;
+  margin-top: 0.4em;
+  padding: 0.6em 0;
+  font-size: 1.15em;
+  font-weight: 400;
+}
+
+.spec-close svg {
+  width: 2.6em;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The shaft ends at x = 0, so it grows away from the word and the head moves along. */
+.spec-close path {
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.spec-close:is(:hover, :focus-visible) .shaft {
+  transform: scaleX(1.34);
+}
+
+.spec-close:is(:hover, :focus-visible) .head {
+  transform: translateX(-16px);
 }
 
 .spec-close:focus-visible {
   outline: none;
-  text-decoration: underline 2px;
-  text-underline-offset: 0.3em;
+}
+
+.spec-close:focus-visible span {
+  text-decoration: underline 1px;
+  text-underline-offset: 0.35em;
+}
+
+/* Back leads to the robot, which stands to the right of a text on the left: there the arrow is mirrored.
+   On a tall page the robot is above both, and the arrow points left as usual. */
+@media (min-aspect-ratio: 9/10) {
+  .is-left .spec-close {
+    flex-direction: row-reverse;
+  }
+
+  .is-left .spec-close svg {
+    transform: scaleX(-1);
+  }
 }
 
 /* Tall pages: the bust fades into mist, and the words stand in it. Same split as in main.js. */
 @media (max-aspect-ratio: 9/10) {
   :root {
     --margin: clamp(20px, 6vw, 64px);
-    --word: clamp(20px, 6.4vw, 48px);
+    --word: clamp(20px, 5.4vw, 40px);
   }
 
   .menu-rail {
@@ -214,6 +277,11 @@ button {
     gap: 1.2vh;
     transform: none;
   }
+
+  /* Only the lower part of the ring is free here. */
+  .menu-item:nth-child(1) { --in: 0px; }
+  .menu-item:nth-child(2) { --in: 2vw; }
+  .menu-item:nth-child(3) { --in: 7vw; }
 
   .spec,
   .spec.is-left {
@@ -228,7 +296,7 @@ button {
   }
 
   .spec-title {
-    font-size: clamp(34px, 10.5vw, 76px);
+    font-size: clamp(30px, 9vw, 60px);
   }
 }
 

@@ -153,7 +153,8 @@ async function boot() {
   // What an orbit distance shows: the whole figure from far, the bust near, the face closest.
   function viewAt({ yaw, pitch, dist }) {
     const far = clamp((dist - 1.10) / 2.02, 0, 1);
-    // The bust needs room beside it for the words. A tall page shows it above them instead.
+    // The bust needs room beside it for the words, and their size in style.css has the same 1.9.
+    // A tall page shows it above them instead.
     const room = tall ? clamp(0.6 * H / W, 1.2, 1.35) : clamp(1.9 * H / W, 1, 2.1);
     const d = dist * (room + (1 - room) * far);
     const y = initialTargetY ?? 1.47 - 0.61 * far + 0.08 * clamp((1.10 - dist) / 0.44, 0, 1);
@@ -202,6 +203,7 @@ async function boot() {
       const dd = document.createElement("dd"); dd.textContent = v;
       dl.append(dt, dd);
     }
+    document.getElementById("spec-text").scrollTop = 0;
     spec.classList.toggle("is-left", idx < 3);
     opener = byKeyboard ? menuButtons[idx] : null; // focus turns the robot, a pointer already does
     showSpec(idx);
@@ -222,7 +224,8 @@ async function boot() {
     update();
   }
 
-  closeButton.addEventListener("click", closeSpec);
+  // The second click of a double click on a menu word can land here: the text is only just opening.
+  closeButton.addEventListener("click", (e) => { if (e.detail < 2) closeSpec(); });
   menuButtons.forEach((btn, i) => {
     btn.addEventListener("pointerenter", () => applyHover(i));
     btn.addEventListener("pointerleave", () => applyHover(-1));
@@ -276,7 +279,7 @@ async function boot() {
   const glide = (list, key, goal, rate, dt) => {
     list[key] += (goal - list[key]) * (shotMode || !view ? 1 : 1 - Math.exp(-dt * rate));
   };
-  const poses = labels.map((_, i) => ({ left: i < 3, x: 0, y: 0, em: 1, rise: -1, ink: 0, glow: 0, fly: 0 }));
+  const poses = labels.map((_, i) => ({ left: i < 3, x: 0, y: 0, em: 1, turn: 0, rise: -1, ink: 0, fly: 0 }));
 
   function moveCamera(dt, time) {
     const side = active < 0 ? 0 : active < 3 ? -1 : 1;
@@ -301,22 +304,22 @@ async function boot() {
       const on = i === active;
       glide(w, "rise", openIdx >= 0 ? (on ? 0 : -1) : on ? 1 : active >= 0 ? -0.5 : 0, 8, dt);
       glide(w, "ink", on || active < 0 ? 1 : 0, 7, dt);
-      glide(w, "glow", on ? 1 : 0, 6, dt);
       glide(w, "fly", i === openIdx ? 1 : 0, 7, dt);
       const f = w.fly * w.fly * (3 - 2 * w.fly);
       const from = labels[i].getBoundingClientRect();
-      const x = w.left ? from.left : from.right - words.widths[i] * labelEm;
+      const x = from.left + from.width / 2;
       const y = from.top + from.height / 2;
-      w.x = x + (to.left - x) * f;
+      w.x = x + (to.left + words.widths[i] * titleEm / 2 - x) * f;
       w.y = y + (to.top + to.height / 2 - y) * f;
       w.em = labelEm + (titleEm - labelEm) * f;
+      w.turn = (tall ? 0.4 : 0.85) * (1 - 2 * x / W) * (1 - f); // along a round wall, so perspective slants it
     });
   }
 
   function aim(time) {
     if (active >= 0) {
       const w = poses[active];
-      lookThrough(w.x + words.widths[active] * w.em / 2, w.y, 0.66);
+      lookThrough(w.x, w.y, 0.66);
     } else if (pointer) {
       lookThrough(pointer.x, pointer.y, 0.45);
     } else {
