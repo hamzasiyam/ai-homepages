@@ -4,34 +4,39 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SERAPH-01 — Kinematic Study</title>
+  <link rel="icon" href="data:," />
+  <!-- What the browser would find late, asked for at once. Safari loads the robot twice with a preload link. -->
+  <script>window.robot = fetch("./pkg/humanoid.wasm");</script>
   <link rel="preload" href="./fonts/jost.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="modulepreload" href="./renderer.js" />
+  <link rel="modulepreload" href="./words.js" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <canvas id="scene" aria-label="Interactive porcelain humanoid sculpture"></canvas>
+  <canvas id="scene" role="img" aria-label="Interactive porcelain humanoid sculpture"></canvas>
 
   <!-- 3 Menu Items — LEFT -->
   <nav class="menu-rail menu-left" aria-label="Primary systems left">
-    <button type="button" class="menu-item" data-idx="0" data-key="architecture">
+    <button type="button" class="menu-item">
       <span class="item-label">Architecture</span>
     </button>
-    <button type="button" class="menu-item" data-idx="1" data-key="perception">
+    <button type="button" class="menu-item">
       <span class="item-label">Perception</span>
     </button>
-    <button type="button" class="menu-item" data-idx="2" data-key="kinematics">
+    <button type="button" class="menu-item">
       <span class="item-label">Kinematics</span>
     </button>
   </nav>
 
   <!-- 3 Menu Items — RIGHT -->
   <nav class="menu-rail menu-right" aria-label="Primary systems right">
-    <button type="button" class="menu-item" data-idx="3" data-key="telemetry">
+    <button type="button" class="menu-item">
       <span class="item-label">Telemetry</span>
     </button>
-    <button type="button" class="menu-item" data-idx="4" data-key="material">
+    <button type="button" class="menu-item">
       <span class="item-label">Material</span>
     </button>
-    <button type="button" class="menu-item" data-idx="5" data-key="synthesis">
+    <button type="button" class="menu-item">
       <span class="item-label">Synthesis</span>
     </button>
   </nav>

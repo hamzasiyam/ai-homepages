@@ -105,7 +105,17 @@ async function boot() {
   const { fontWeight, fontFamily } = getComputedStyle(labels[0]);
   const fontReady = document.fonts.load(`${fontWeight} 1em ${fontFamily}`).catch(() => {});
 
-  const wasmRes = await fetch("./pkg/humanoid.wasm");
+  // The browser builds the shaders while the robot loads.
+  const renderer = new HumanoidRenderer(canvas);
+  const wordShaders = Words.start(renderer.gl);
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    canvas.style.visibility = "hidden"; // Safari keeps the last picture: each word would show twice
+    showError("WebGL context lost. Reload page to resume.");
+  });
+  canvas.addEventListener("webglcontextrestored", () => window.location.reload());
+
+  const wasmRes = await window.robot; // on its way since index.html
   if (!wasmRes.ok) throw new Error(`Failed to fetch humanoid.wasm (${wasmRes.status})`);
   const { instance } = await WebAssembly.instantiate(await wasmRes.arrayBuffer(), {});
   const ex = instance.exports;
@@ -118,24 +128,23 @@ async function boot() {
   const verts = new Float32Array(memBuf(), ex.engine_verts_ptr(eng), ex.engine_verts_len(eng));
   const indices = new Uint32Array(memBuf(), ex.engine_indices_ptr(eng), ex.engine_indices_len(eng));
   const bones = () => new Float32Array(memBuf(), ex.engine_bones_ptr(eng), ex.engine_bone_count() * 16);
-  const hud = () => new Float32Array(memBuf(), ex.engine_hud_ptr(eng), 10);
-
-  const renderer = new HumanoidRenderer(canvas, verts, indices);
 
   // A slow font must not hold back the robot for long.
   await Promise.race([fontReady, new Promise((ok) => setTimeout(ok, 2500))]);
-  const words = new Words(renderer.gl, labels.map((l) => l.textContent), [fontWeight, fontFamily]);
+  const words = new Words(renderer.gl, labels.map((l) => l.textContent), [fontWeight, fontFamily], wordShaders);
   sceneHasWords(words.ready);
+  renderer.load(verts, indices);
 
   let W = 1, H = 1, tall = false, shore = 0, labelEm = 1, titleEm = 1;
+  let share = 1; // of the full resolution, see keepPace
   function resize() {
     W = window.innerWidth;
     H = window.innerHeight;
-    tall = W < 0.9 * H; // same split as in style.css
+    tall = window.matchMedia("(max-aspect-ratio: 9/10)").matches; // same split as in style.css
     shore = 1 - 2 * rails[0].getBoundingClientRect().top / H; // top of the words, -1..1
     labelEm = parseFloat(getComputedStyle(labels[0]).fontSize);
     titleEm = parseFloat(getComputedStyle(title).fontSize);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * share;
     renderer.ensureSize(Math.floor(W * dpr), Math.floor(H * dpr));
   }
   window.addEventListener("resize", resize);
@@ -234,44 +243,48 @@ async function boot() {
     btn.addEventListener("click", (e) => openSpec(i, e.detail === 0));
   });
 
-  // ---- Pointer: drag to orbit, scroll to zoom
-  let drag = null;
+  // ---- Pointer: drag to orbit, scroll or pinch to zoom
+  const held = new Map();    // the mouse button or the fingers on the scene: where each one is
+  let moved = 0;             // px, since the first one went down
+  const zoom = (dist) => { camGoal.dist = clamp(dist, 0.42, 4.8); };
+  const span = () => { const [a, b] = held.values(); return Math.hypot(a.x - b.x, a.y - b.y); };
 
   canvas.addEventListener("pointerdown", (e) => {
-    drag = { x: e.clientX, y: e.clientY, moved: 0 };
+    if (e.button || held.size > 1) return; // the right button, a third finger
+    moved = held.size ? Infinity : 0;      // two fingers are never a click
+    held.set(e.pointerId, { x: e.clientX, y: e.clientY });
     canvas.setPointerCapture(e.pointerId);
   });
 
   window.addEventListener("pointermove", (e) => {
-    pointer = { x: e.clientX, y: e.clientY };
-    if (!drag) return;
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    drag = { ...pointer, moved: drag.moved + Math.abs(dx) + Math.abs(dy) };
+    const was = held.get(e.pointerId), at = { x: e.clientX, y: e.clientY };
+    if (e.isPrimary) pointer = at;
+    if (!was) return;
+    const apart = held.size > 1 && span();
+    held.set(e.pointerId, at);
+    if (apart) return zoom(camGoal.dist * apart / span());
+    const dx = at.x - was.x, dy = at.y - was.y;
+    moved += Math.abs(dx) + Math.abs(dy);
     camGoal.yaw -= dx * 0.0075;
     camGoal.pitch = clamp(camGoal.pitch + dy * 0.0055, -0.22, 0.68);
   });
 
-  window.addEventListener("pointerup", () => {
-    if (drag && drag.moved < 6) closeSpec(); // a plain click beside the text
-    drag = null;
+  window.addEventListener("pointerup", (e) => {
+    if (held.delete(e.pointerId) && moved < 6) closeSpec(); // a plain click beside the text
   });
-  window.addEventListener("pointercancel", () => { drag = null; });
-  document.documentElement.addEventListener("pointerleave", () => { pointer = null; });
+  window.addEventListener("pointercancel", (e) => { held.delete(e.pointerId); });
+  document.documentElement.addEventListener("pointerleave", (e) => { if (e.isPrimary) pointer = null; });
 
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
-    camGoal.dist = clamp(camGoal.dist + e.deltaY * 0.0018, 0.42, 4.8);
+    // A pinch on a touchpad comes as a wheel with Ctrl, 100 for each factor of e. The limit is for a real wheel.
+    zoom(e.ctrlKey ? camGoal.dist * Math.exp(clamp(e.deltaY, -25, 25) / 100) : camGoal.dist + e.deltaY * 0.0018);
   }, { passive: false });
 
   window.addEventListener("keydown", (e) => {
     const preset = { 1: "full", 2: "bust", 3: "profile" }[e.key];
     if (e.key === "Escape") closeSpec();
     else if (preset) camGoal = { ...CAM_PRESETS[preset] };
-  });
-
-  canvas.addEventListener("webglcontextlost", (e) => {
-    e.preventDefault();
-    showError("WebGL context lost. Reload page to resume.");
   });
 
   // ---- Motion: everything glides to its goal, and the camera starts there
@@ -328,6 +341,38 @@ async function boot() {
     }
   }
 
+  // ---- Pace: a graphics card that is too slow for this window gets fewer pixels
+  const GOOD = 1 / 45;       // s per frame
+  let times = [], spent = 0; // s: the frames of this second
+  let limit = GOOD;          // s per frame that call for a cut
+  let cut = null;            // pace and share before the last cut, until a good second follows
+  let good = 0, patience = 3; // good seconds, and how many it takes to try more pixels
+
+  function keepPace(gap) {
+    times.push(gap);
+    spent += gap;
+    if (spent < 1 || times.length < 5) return;
+    const pace = times.sort((a, b) => a - b)[times.length >> 1]; // the middle one: a hiccup does not count
+    times = [];
+    spent = 0;
+    if (pace < GOOD) {
+      cut = null;
+      limit = GOOD;
+      if (share === 1 || ++good < patience) return;
+      share = Math.min(1, share * 1.25); // something else may have kept the card busy
+    } else if (cut && pace > 0.85 * cut.pace) {
+      share = cut.share; // fewer pixels did not help: the screen or the battery sets this pace
+      limit = 1.5 * pace;
+      cut = null;
+    } else if (pace > limit) {
+      cut = { pace, share };
+      share = Math.max(0.4, share * Math.sqrt(0.015 / pace));
+      patience *= 2;
+    } else return;
+    good = 0;
+    resize();
+  }
+
   let prev = performance.now();
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) prev = performance.now();
@@ -337,19 +382,22 @@ async function boot() {
   if (initialHover >= 0 && initialHover < 6) applyHover(initialHover);
 
   function frame(now) {
-    const dt = clamp((now - prev) * 0.001, 0, 0.05); // a frame can carry a time before the start
+    const gap = Math.max(now - prev, 0) * 0.001; // a frame can carry a time before the start
+    const dt = Math.min(gap, 0.25);
     prev = now;
     const time = shotMode ? 0 : now * 0.001;
 
+    keepPace(gap);
     moveCamera(dt, time);
     poseWords(dt);
     aim(time);
-    // A still for the screenshot tool settles first.
-    for (let i = shotMode ? 90 : 1; i > 0; i--) ex.engine_step(eng, shotMode ? 1 / 60 : dt);
+    // The rig takes at most 0.05 s at once. A still for the screenshot tool settles first.
+    const steps = shotMode ? 90 : Math.ceil(dt / 0.05);
+    for (let i = steps; i > 0; i--) ex.engine_step(eng, shotMode ? 1 / 60 : dt / steps);
 
     // The words run back to a point behind the figure, seen from where the viewer leans.
     const from = [W / 2 * (1 + lens[0] + 0.3 * lean[0]), H / 2 * (1 - lens[1] + 0.3 * lean[1]), H / 2 / Math.tan(view.fov * Math.PI / 360)];
-    renderer.render(bones(), hud(), view, () => words.ready && words.draw([W, H], from, poses));
+    renderer.render(bones(), ex.engine_pulse(eng), time, view, () => words.ready && words.draw([W, H], from, poses));
 
     if (shotMode) {
       if (params.get("upload")) {

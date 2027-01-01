@@ -14,7 +14,6 @@ pub struct Engine {
     mesh: Mesh,
     rig: Rig,
     bone_flat: [f32; MAX_BONES * 16],
-    hud_flat: [f32; 10],
 }
 
 impl Engine {
@@ -23,16 +22,6 @@ impl Engine {
             let o = i * 16;
             self.bone_flat[o..o + 16].copy_from_slice(&mat.m);
         }
-        let e = self.rig.head_eye_world;
-        let t = self.rig.target_world;
-        self.hud_flat = [
-            e.x, e.y, e.z,
-            t.x, t.y, t.z,
-            self.rig.gaze_lock,
-            self.rig.telemetry_pulse,
-            self.rig.time,
-            self.rig.hover_index as f32,
-        ];
     }
 }
 
@@ -44,17 +33,9 @@ pub extern "C" fn engine_create() -> *mut Engine {
         mesh,
         rig,
         bone_flat: [0.0; MAX_BONES * 16],
-        hud_flat: [0.0; 10],
     });
     eng.sync_exports();
     Box::into_raw(eng)
-}
-
-#[no_mangle]
-pub extern "C" fn engine_destroy(ptr: *mut Engine) {
-    if !ptr.is_null() {
-        unsafe { drop(Box::from_raw(ptr)) };
-    }
 }
 
 #[no_mangle]
@@ -104,9 +85,10 @@ pub extern "C" fn engine_bones_ptr(ptr: *const Engine) -> *const f32 {
     unsafe { (*ptr).bone_flat.as_ptr() }
 }
 
+/// Brightness of the eye lights, 0..1.
 #[no_mangle]
-pub extern "C" fn engine_hud_ptr(ptr: *const Engine) -> *const f32 {
-    unsafe { (*ptr).hud_flat.as_ptr() }
+pub extern "C" fn engine_pulse(ptr: *const Engine) -> f32 {
+    unsafe { (*ptr).rig.telemetry_pulse }
 }
 
 #[no_mangle]

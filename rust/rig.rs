@@ -57,15 +57,13 @@ fn thumb_base(side: f32, anchor: Vec3) -> Mat4 {
 
 pub struct Rig {
     pub bones: [Mat4; MAX_BONES],
-    pub time: f32,
-    pub hover_index: i32, // -1 = none, 0..=5 = menu item
+    time: f32,
+    hover_index: i32, // -1 = none, 0..=5 = menu item
     /// World point to look at: the hovered word or the pointer, as the camera sees them.
     pub look: Vec3,
 
-    // Gaze state, exported with the time as the HUD block
-    pub head_eye_world: Vec3,
-    pub target_world: Vec3,
-    pub gaze_lock: f32,
+    head_eye_world: Vec3,
+    /// Brightness of the eye lights, 0..1.
     pub telemetry_pulse: f32,
 
     // --- Critically damped spring banks (fast eyes -> medium head -> heavy torso -> slow weight) ---
@@ -145,8 +143,6 @@ impl Rig {
             look: Vec3::new(0.0, 1.62, 2.2),
 
             head_eye_world: Vec3::new(0.0, 1.62, 0.08),
-            target_world: Vec3::new(0.0, 1.62, 2.2),
-            gaze_lock: 0.0,
             telemetry_pulse: 0.35,
 
             // Eyes snap first (omega 26)
@@ -291,10 +287,9 @@ impl Rig {
         let fx = self.focus_x.step(self.look.x, dt);
         let fy = self.focus_y.step(self.look.y, dt);
         let fz = self.focus_z.step(self.look.z, dt);
-        self.target_world = Vec3::new(fx, fy, fz);
 
         // Compute relative angles from head origin
-        let to_t = self.target_world.sub(self.head_eye_world);
+        let to_t = Vec3::new(fx, fy, fz).sub(self.head_eye_world);
         let horiz = (to_t.x * to_t.x + to_t.z * to_t.z).sqrt().max(1e-4);
         let total_yaw = clamp(to_t.x.atan2(to_t.z), -1.28, 1.28);
         let total_pitch = clamp(-to_t.y.atan2(horiz), -0.62, 0.56);
@@ -350,8 +345,8 @@ impl Rig {
         // Gaze lock & monochrome light pulse
         let angular_err = (total_yaw - achieved_yaw).abs() + (total_pitch - achieved_pitch).abs();
         let lock_tgt = if hovering && angular_err < 0.22 { 1.0 } else { 0.0 };
-        self.gaze_lock = self.lock_spring.step(lock_tgt, dt);
-        self.telemetry_pulse = 0.28 + 0.14 * breath + 0.58 * self.gaze_lock * (0.85 + 0.15 * (self.time * 4.5).sin());
+        let gaze_lock = self.lock_spring.step(lock_tgt, dt);
+        self.telemetry_pulse = 0.28 + 0.14 * breath + 0.58 * gaze_lock * (0.85 + 0.15 * (self.time * 4.5).sin());
 
         // --- Pelvis weight shift & poise (taller gaze on top items, lower attentive dip on bottom) ---
         let tier = if hovering { (self.hover_index % 3) as f32 } else { 1.0 };

@@ -2,7 +2,7 @@
 // A canvas draws each word once, a distance field is taken from that picture, and the shader extrudes
 // the field per pixel. The page keeps the layout: every length here is in CSS pixels or in em, and each
 // word stands where its transparent HTML text stands.
-import { ENCODE, link } from "./renderer.js";
+import { ENCODE, link, ready } from "./renderer.js";
 
 const EM = 128;                 // texture pixels per em
 const PAD = 84 / EM;            // em around a word, for its shadow
@@ -156,8 +156,10 @@ function distanceField(alpha, w, h) {
 }
 
 export class Words {
-  // font: CSS weight and family, already loaded.
-  constructor(gl, texts, [weight, family]) {
+  static start(gl) { return [WALL_FS, BODY_FS].map((fs) => link(gl, VS, fs)); }
+
+  // font: CSS weight and family, already loaded. started: from start().
+  constructor(gl, texts, [weight, family], started) {
     this.gl = gl;
     const g = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     const font = `${weight} ${EM}px ${family}`;
@@ -192,16 +194,18 @@ export class Words {
       if (mips) gl.generateMipmap(gl.TEXTURE_2D);
       return t;
     };
-    const program = (fs) => {
-      const p = link(gl, VS, fs), u = {};
+    const program = (s) => {
+      const p = ready(gl, s), u = {};
       for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) {
         const { name } = gl.getActiveUniform(p, i);
         u[name] = gl.getUniformLocation(p, name);
       }
       return { p, u };
     };
-    this.wall = { ...program(WALL_FS), texture: texture(gl.R8, gl.UNSIGNED_BYTE, alpha, true) };
-    this.body = { ...program(BODY_FS), texture: texture(gl.R16F, gl.FLOAT, distanceField(alpha, w, h), false) };
+    // The pictures first: they give the browser time to finish the programs.
+    const mask = texture(gl.R8, gl.UNSIGNED_BYTE, alpha, true), field = texture(gl.R16F, gl.FLOAT, distanceField(alpha, w, h), false);
+    this.wall = { ...program(started[0]), texture: mask };
+    this.body = { ...program(started[1]), texture: field };
   }
 
   // page: [width, height] and eye: [x, y, distance] in px. words: one entry per text, with

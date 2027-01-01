@@ -254,7 +254,7 @@ button {
 
 /* Back leads to the robot, which stands to the right of a text on the left: there the arrow is mirrored.
    On a tall page the robot is above both, and the arrow points left as usual. */
-@media (min-aspect-ratio: 9/10) {
+@media not all and (max-aspect-ratio: 9/10) {
   .is-left .spec-close {
     flex-direction: row-reverse;
   }

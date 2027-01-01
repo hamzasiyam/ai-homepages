@@ -23,8 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "shots"
 CHROME_WIN = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 EDGE_WIN = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-# Basenames we are willing to execute. The process image is always one of the
-# literals in open_browser, never the raw CHROME string.
+# Basenames we are willing to execute, in the folder that CHROME names.
 BASENAMES = frozenset({
     "chrome.exe",
     "chrome",
@@ -34,18 +33,22 @@ BASENAMES = frozenset({
     "chromium",
     "chromium-browser",
 })
+# Everything this tool can start, by kind.
+BROWSERS = {"chrome-win": CHROME_WIN, "edge-win": EDGE_WIN, **{name: name for name in BASENAMES}}
+FLAGS = (
+    "--headless=new",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist",
+    "--force-device-scale-factor=1",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--hide-scrollbars",
+)
 CAMS = frozenset({"full", "bust", "profile"})
 _SIZE = re.compile(r"([1-9]\d{1,4})x([1-9]\d{1,4})\Z")
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 _NUMBER = re.compile(r"[+-]?\d+(?:\.\d+)?\Z")
-_HEADLESS = "--headless=new"
-_SWIFT = "--use-angle=swiftshader"
-_SWIFT_OK = "--enable-unsafe-swiftshader"
-_GPU = "--ignore-gpu-blocklist"
-_SCALE = "--force-device-scale-factor=1"
-_NO_FIRST = "--no-first-run"
-_NO_DEFAULT = "--no-default-browser-check"
-_NO_SCROLL = "--hide-scrollbars"
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -73,9 +76,8 @@ def _same(path, known):
 def choose_browser(override, override_is_file, have_chrome_win, have_edge_win, have_google_chrome, have_chromium):
     """Pick a fixed browser. Returns (kind, directory or None).
 
-    kind is 'chrome-win', 'edge-win', or a name in BASENAMES. directory is set
-    only when the browser is not one of the hardcoded installs, so the caller
-    can put that folder first on PATH and still execute a literal basename.
+    kind is a key of BROWSERS. directory is set only when CHROME names another
+    install: that browser is looked for there.
     """
     if override:
         path = Path(override)
@@ -139,78 +141,23 @@ def build_url(port, name, query):
     return url
 
 
-def _browser_env(kind, directory):
-    """PATH override for a checked basename. Hardcoded installs pass directory None."""
-    if directory is None or kind in ("chrome-win", "edge-win"):
-        return None
-    found = directory / kind
+def browser_path(kind, directory):
+    """What to run: a program of BROWSERS, never the raw CHROME string."""
+    exe = BROWSERS.get(kind)
+    if exe is None:
+        sys.exit("no Chrome/Edge found: set CHROME")
+    if directory is None:
+        return exe
+    found = directory / exe
     if not found.is_file() or found.resolve().name.lower() not in BASENAMES:
         sys.exit("CHROME must be chrome, edge, or chromium")
-    env = os.environ.copy()
-    env["PATH"] = str(directory) + os.pathsep + env.get("PATH", "")
-    return env
+    return str(found)
 
 
 def open_browser(kind, directory, window, profile, url):
-    """Start one fixed browser. The executable is a literal at each call."""
-    env = _browser_env(kind, directory)
-    out = subprocess.DEVNULL
-    err = subprocess.DEVNULL
-    if kind == "chrome-win":
-        return subprocess.Popen(
-            [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "edge-win":
-        return subprocess.Popen(
-            [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "chrome.exe":
-        return subprocess.Popen(
-            ["chrome.exe",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "msedge.exe":
-        return subprocess.Popen(
-            ["msedge.exe",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "google-chrome":
-        return subprocess.Popen(
-            ["google-chrome",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "chromium":
-        return subprocess.Popen(
-            ["chromium",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "chromium-browser":
-        return subprocess.Popen(
-            ["chromium-browser",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "chrome":
-        return subprocess.Popen(
-            ["chrome",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    if kind == "msedge":
-        return subprocess.Popen(
-            ["msedge",
-             _HEADLESS, _SWIFT, _SWIFT_OK, _GPU, _SCALE, window,
-             _NO_FIRST, _NO_DEFAULT, _NO_SCROLL, profile, url],
-            stdout=out, stderr=err, shell=False, env=env)
-    sys.exit("no Chrome/Edge found: set CHROME")
+    return subprocess.Popen(
+        [browser_path(kind, directory), *FLAGS, window, profile, url],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False)
 
 
 def main(argv=None):

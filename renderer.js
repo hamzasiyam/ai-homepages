@@ -207,7 +207,6 @@ in float vBone;
 in vec4 vLightPos;
 
 uniform vec3 uCamPos;
-uniform float uTime;
 uniform float uMirror;
 uniform float uTelemetryPulse;
 ${BONES_BLOCK}
@@ -455,14 +454,13 @@ void main() {
 
   // --- Physically-based Material Parameters (strictly monochrome!) ---
   vec3 albedo = vec3(0.84);
-  float metallic = 0.0;
   float rough = 0.24;
   float clearcoat = 0.0;
   float clearcoatRough = 0.055;
   vec3 emissive = vec3(0.0);
   float ao = clamp(vAo, 0.06, 1.0);
   float F0d = 0.04; // dielectric base reflectance
-  float f90 = mat <= 2 ? 1.0 : 0.16;
+  float f90 = mat == 0 ? 1.0 : 0.16;
 
   // Evaluate screen-space derivatives in uniform control flow across all materials
   vec3 dpdx = dFdx(vWorldPos);
@@ -491,19 +489,6 @@ void main() {
     rough = clamp(0.36 + micro + seamMask * 0.50, 0.09, 0.90);
     clearcoat = 0.60 * (1.0 - seamMask);
     clearcoatRough = 0.15;
-  } else if (mat == 1) {
-    // Dark anodized titanium hinge barrel
-    float micro = noise2(vUv * 128.0) * 0.055;
-    albedo = vec3(0.105, 0.112, 0.125) * (1.0 - smoothstep(0.3, 0.7, vSeam) * 0.45);
-    metallic = 0.88;
-    rough = clamp(0.28 + micro, 0.16, 0.56);
-  } else if (mat == 2) {
-    // Satin steel bearing caps
-    float brush = noise2(vec2(vUv.x * 20.0, vUv.y * 320.0)) * 0.085;
-    float lathe = sin(vUv.y * 120.0 * PI) * 0.022;
-    albedo = vec3(0.74, 0.76, 0.785) * (1.0 - smoothstep(0.35, 0.7, vSeam) * 0.42 + lathe);
-    metallic = 0.96;
-    rough = clamp(0.16 + brush, 0.09, 0.34);
   } else if (mat == 3) {
     // Matte black technical fabric; the neck has a stitched seam where it widens to the collar.
     float stitch = vBone > 57.5 && vBone < 61.5 ? panelLine(vUv.y - 0.735, 0.0022, fwidth(vUv.y)) : 0.0;
@@ -526,7 +511,7 @@ void main() {
     clearcoat = 0.75 * (1.0 - panel);
     clearcoatRough = 0.11;
   } else if (mat == 7) {
-    // Matte black cores, soles, and palms
+    // Matte black cores, soles, hinges, and palms
     albedo = vec3(0.012, 0.0125, 0.014);
     rough = 0.86;
     F0d = 0.006;
@@ -548,7 +533,7 @@ void main() {
   float NdotL = max(dot(N, keyDir), 0.0);
   float shadow = shadowOnFigure(vLightPos.xyz * 0.5 + 0.5, NdotL);
 
-  vec3 F0 = mix(vec3(F0d), albedo, metallic);
+  vec3 F0 = vec3(F0d);
   vec3 Lo = vec3(0.0);
 
   vec3 lDirs[3] = vec3[3](keyDir, fillDir, rimDir);
@@ -569,7 +554,7 @@ void main() {
     float G = GeometrySchlick(NdotV, rough) * GeometrySchlick(max(nl, 0.001), rough);
     vec3 F = fresnelSchlickRough(hv, F0, f90, rough);
     vec3 spec = (D * G * F) / max(4.0 * NdotV * max(nl, 0.001), 1e-4);
-    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    vec3 kD = vec3(1.0) - F;
     Lo += (kD * albedo / PI * wrap + spec * nl) * lCols[i];
 
     // The visor mirrors the windows of hallEnv instead: a hot spot would read as a third eye.
@@ -583,7 +568,7 @@ void main() {
 
   // --- Image-Based Studio Reflection + Ambient ---
   vec3 F_env = fresnelSchlickRough(NdotV, F0, f90, rough);
-  vec3 kD_env = (1.0 - F_env) * (1.0 - metallic);
+  vec3 kD_env = 1.0 - F_env;
   vec3 irradiance = mix(vec3(0.24), vec3(0.95), N.y * 0.5 + 0.5);
   vec3 envSpec = studioEnv(R, rough);
   vec3 ambient = (kD_env * albedo * irradiance * 0.32 + envSpec * F_env) * ao;
@@ -594,10 +579,7 @@ void main() {
     ambient += coat * FcEnv * clearcoat * mix(0.45, 1.0, ao);
   }
 
-  float rimSheen = pow(1.0 - NdotV, 3.0);
-  if (mat == 1) {
-    ambient += vec3(0.32) * rimSheen * ao;
-  } else if (mat == 3) {
+  if (mat == 3) {
     ambient += vec3(0.014) * pow(1.0 - NdotV, 1.5) * ao; // fibres catch the light at the edge
   } else if (mat == 0) {
     // Crisp dark Fresnel contour grounds white ceramic vividly against bright studio backdrop
@@ -679,34 +661,38 @@ function compile(gl, type, src) {
   const s = gl.createShader(type);
   gl.shaderSource(s, src);
   gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-    throw new Error(`Shader error: ${gl.getShaderInfoLog(s)}`);
-  }
   return s;
 }
 
+// Starts building a program. The browser works on it beside the page until ready() asks for it.
 export function link(gl, vsSrc, fsSrc) {
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vsSrc));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fsSrc));
+  const shaders = [compile(gl, gl.VERTEX_SHADER, vsSrc), compile(gl, gl.FRAGMENT_SHADER, fsSrc)];
+  for (const s of shaders) gl.attachShader(p, s);
   gl.linkProgram(p);
+  return { p, shaders };
+}
+
+export function ready(gl, { p, shaders }) {
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    throw new Error(`Link error: ${gl.getProgramInfoLog(p)}`);
+    throw new Error(`Shader error: ${shaders.map((s) => gl.getShaderInfoLog(s)).join("") || gl.getProgramInfoLog(p)}`);
   }
   return p;
 }
 
 export class HumanoidRenderer {
-  constructor(canvas, verts, indices) {
-    const gl = canvas.getContext("webgl2", {
-      antialias: true,
-      alpha: false,
-      powerPreference: "high-performance",
-      preserveDrawingBuffer: true,
-    });
+  // Starts the shaders. The robot follows in load().
+  constructor(canvas) {
+    // The canvas gets only the finished picture, so it needs no depth and no smoothing of its own.
+    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" });
     if (!gl) throw new Error("WebGL2 required");
     this.gl = gl;
     this.canvas = canvas;
+    this.started = [[SHADOW_VS, SHADOW_FS], [SKY_VS, SKY_FS], [PBR_VS, PBR_FS], [SKY_VS, POST_FS]].map(([v, f]) => link(gl, v, f));
+  }
+
+  load(verts, indices) {
+    const gl = this.gl;
     // The floor leads the index buffer. Each pass draws only its own range, so no shader has to
     // discard and hidden surfaces are rejected before they are shaded.
     this.floorCount = 0;
@@ -714,10 +700,7 @@ export class HumanoidRenderer {
     this.indexCount = indices.length;
 
     // Shaders
-    this.shadowProg = link(gl, SHADOW_VS, SHADOW_FS);
-    this.skyProg = link(gl, SKY_VS, SKY_FS);
-    this.pbrProg = link(gl, PBR_VS, PBR_FS);
-    this.postProg = link(gl, SKY_VS, POST_FS);
+    [this.shadowProg, this.skyProg, this.pbrProg, this.postProg] = this.started.map((s) => ready(gl, s));
 
     // Uniform locations
     this.uShadow = {
@@ -741,7 +724,6 @@ export class HumanoidRenderer {
       lightVP: gl.getUniformLocation(this.pbrProg, "uLightVP"),
       mirror: gl.getUniformLocation(this.pbrProg, "uMirror"),
       camPos: gl.getUniformLocation(this.pbrProg, "uCamPos"),
-      time: gl.getUniformLocation(this.pbrProg, "uTime"),
       pulse: gl.getUniformLocation(this.pbrProg, "uTelemetryPulse"),
       footL: gl.getUniformLocation(this.pbrProg, "uFootL"),
       footR: gl.getUniformLocation(this.pbrProg, "uFootR"),
@@ -855,7 +837,8 @@ export class HumanoidRenderer {
 
   // lens: how far the figure stands from the middle of the page, in half pages.
   // mist: backdrop drawn over the foot of the figure, see SKY_FS. drawOver: draws last into the scene.
-  render(bones, hud, { eye: camPos, target: camTarget, fov: fovDeg, lens, mist }, drawOver) {
+  // pulse: brightness of the eye lights. time: moves the film grain, in seconds.
+  render(bones, pulse, time, { eye: camPos, target: camTarget, fov: fovDeg, lens, mist }, drawOver) {
     const gl = this.gl;
     const aspect = this.w / Math.max(this.h, 1);
     mat4Perspective(this.proj, fovDeg * Math.PI / 180, aspect, 0.08, 40.0);
@@ -900,8 +883,7 @@ export class HumanoidRenderer {
     gl.uniformMatrix4fv(this.uPbr.vp, false, this.vp);
     gl.uniformMatrix4fv(this.uPbr.lightVP, false, this.lightVP);
     gl.uniform3fv(this.uPbr.camPos, camPos);
-    gl.uniform1f(this.uPbr.time, hud[8]);
-    gl.uniform1f(this.uPbr.pulse, hud[7]);
+    gl.uniform1f(this.uPbr.pulse, pulse);
     gl.uniform2f(this.uPbr.footL, bones[21 * 16 + 12], bones[21 * 16 + 14]);
     gl.uniform2f(this.uPbr.footR, bones[26 * 16 + 12], bones[26 * 16 + 14]);
     gl.activeTexture(gl.TEXTURE0);
@@ -929,13 +911,17 @@ export class HumanoidRenderer {
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
     gl.cullFace(gl.FRONT);
     gl.uniform1f(this.uPbr.mirror, -1.0);
-    // Depth first: the blend must see only the nearest surface, not the parts inside it.
-    gl.colorMask(false, false, false, false);
-    drawFigure();
-    gl.colorMask(true, true, true, true);
-    gl.depthFunc(gl.LEQUAL);
-    drawFigure();
-    gl.depthFunc(gl.LESS);
+    // It hangs from the floor down, within 0.8 m of the middle. In the bust view all of that is below the page.
+    const m = this.vp, top = m[13] + m[15] + 0.8 * (Math.abs(m[1] + m[3]) + Math.abs(m[9] + m[11]));
+    if (top > 0) {
+      // Depth first: the blend must see only the nearest surface, not the parts inside it.
+      gl.colorMask(false, false, false, false);
+      drawFigure();
+      gl.colorMask(true, true, true, true);
+      gl.depthFunc(gl.LEQUAL);
+      drawFigure();
+      gl.depthFunc(gl.LESS);
+    }
 
     // 2c. Real humanoid (clear depth so real feet/legs always sit cleanly over reflection)
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -970,7 +956,7 @@ export class HumanoidRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
     gl.uniform1i(this.uPost.color, 0);
     gl.uniform2f(this.uPost.texel, 1.0 / this.w, 1.0 / this.h);
-    gl.uniform1f(this.uPost.time, hud[8]);
+    gl.uniform1f(this.uPost.time, time);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

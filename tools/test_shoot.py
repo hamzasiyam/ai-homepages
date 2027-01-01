@@ -25,48 +25,27 @@ PROFILE = "--user-data-dir=C:\\shots\\.chrome-profile"
 URL = "http://127.0.0.1:9/?shot=1&upload=full"
 
 
-def _popen_calls(tree):
-    for node in ast.walk(tree):
-        func = node.func if isinstance(node, ast.Call) else None
-        if not isinstance(func, ast.Attribute) or func.attr != "Popen":
-            continue
-        if not isinstance(func.value, ast.Name) or func.value.id != "subprocess":
-            continue
-        yield node
-
-
 class ShootSecurity(unittest.TestCase):
-    def test_every_popen_uses_a_literal_browser(self):
-        tree = ast.parse(SRC.read_text(encoding="utf-8"))
-        calls = list(_popen_calls(tree))
-        self.assertGreaterEqual(len(calls), len(ALLOWED_EXE))
-        seen = set()
-        tails = []
-        for call in calls:
-            argv = call.args[0]
-            self.assertIsInstance(argv, ast.List)
-            first = argv.elts[0]
-            self.assertIsInstance(first, ast.Constant)
-            self.assertIn(first.value, ALLOWED_EXE)
-            seen.add(first.value)
-            tails.append(ast.dump(ast.List(argv.elts[1:], ctx=ast.Load())))
-            keywords = {kw.arg: kw.value for kw in call.keywords}
-            self.assertNotIn("executable", keywords)
-            shell = keywords["shell"]
-            self.assertIsInstance(shell, ast.Constant)
-            self.assertIs(shell.value, False)
-        self.assertEqual(seen, ALLOWED_EXE)
-        self.assertEqual(len(set(tails)), 1)
+    def test_only_the_fixed_browsers_run(self):
+        runs = []
+        with mock.patch.object(shoot.subprocess, "Popen", lambda argv, **kwargs: runs.append((argv, kwargs))):
+            for kind in shoot.BROWSERS:
+                shoot.open_browser(kind, None, WINDOW, PROFILE, URL)
+            for kind in ("", "cmd.exe", r"C:\Windows\System32\cmd.exe"):
+                with self.assertRaises(SystemExit):
+                    shoot.open_browser(kind, None, WINDOW, PROFILE, URL)
+        self.assertEqual({argv[0] for argv, _ in runs}, ALLOWED_EXE)
+        self.assertEqual({tuple(argv[1:]) for argv, _ in runs}, {(*shoot.FLAGS, WINDOW, PROFILE, URL)})
+        for _, kwargs in runs:
+            self.assertIs(kwargs["shell"], False)
+            self.assertNotIn("executable", kwargs)
 
     def test_no_other_process_spawn(self):
         tree = ast.parse(SRC.read_text(encoding="utf-8"))
-        banned = {"system", "popen", "execv", "execve", "spawnl", "spawnv"}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-                continue
-            if node.func.attr == "Popen":
-                continue
-            self.assertNotIn(node.func.attr, banned)
+        banned = {"system", "popen", "execv", "execve", "spawnl", "spawnv", "run", "call", "check_call", "check_output"}
+        called = [n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertEqual(banned & set(called), set())
+        self.assertEqual(called.count("Popen"), 1)
 
     def test_window_size_is_rebuilt_from_digits(self):
         self.assertEqual(shoot.window_arg("1600x1000"), "--window-size=1600,1000")
@@ -107,7 +86,7 @@ class ShootSecurity(unittest.TestCase):
         with self.assertRaises(SystemExit):
             shoot.choose_browser("", False, False, False, False, False)
 
-    def test_custom_chrome_exe_keeps_its_directory_off_argv0(self):
+    def test_custom_chrome_is_a_known_name_in_its_folder(self):
         raw = r"D:\Apps\Chrome\chrome.exe"
         kind, directory = shoot.choose_browser(raw, True, False, False, False, False)
         self.assertEqual(kind, "chrome.exe")
@@ -118,7 +97,7 @@ class ShootSecurity(unittest.TestCase):
         kind, directory = shoot.choose_browser(shoot.CHROME_WIN, True, False, False, False, False)
         self.assertEqual((kind, directory), ("chrome-win", None))
 
-    def test_open_browser_argv_is_the_literal_name(self):
+    def test_custom_chrome_is_the_program_that_starts(self):
         with tempfile.TemporaryDirectory() as tmp:
             browser = Path(tmp) / "chrome.exe"
             browser.write_bytes(b"")
@@ -131,13 +110,8 @@ class ShootSecurity(unittest.TestCase):
 
             with mock.patch.object(shoot.subprocess, "Popen", fake):
                 shoot.open_browser("chrome.exe", browser.parent, WINDOW, PROFILE, URL)
-            argv = seen["argv"]
-            self.assertEqual(argv[0], "chrome.exe")
-            self.assertNotIn(str(browser), argv)
-            self.assertEqual(argv[6], WINDOW)
-            self.assertEqual(argv[-1], URL)
+            self.assertEqual(seen["argv"], [str(browser), *shoot.FLAGS, WINDOW, PROFILE, URL])
             self.assertIs(seen["kwargs"]["shell"], False)
-            self.assertTrue(seen["kwargs"]["env"]["PATH"].startswith(str(browser.parent)))
 
     def test_missing_basename_does_not_spawn(self):
         launched = []

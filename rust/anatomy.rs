@@ -5,6 +5,8 @@
 
 use crate::math::{clamp, gauss, smoothstep, Mat4, Vec3};
 use crate::mesh::*;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 // --- Bone palette indices (uploaded as one std140 uniform block) ---
@@ -409,7 +411,9 @@ fn build_neck(m: &mut Mesh) {
             collar(0.05, 0.0060),
         ]
     };
-    let at = |u: f32, v: f32| spline3(&ctrl(u * TAU), v);
+    // The control points depend on the angle alone, and every point and its normal ask for them again.
+    let memo = RefCell::new(BTreeMap::new());
+    let at = |u: f32, v: f32| spline3(memo.borrow_mut().entry(u.to_bits()).or_insert_with(|| ctrl(u * TAU)), v);
     let start = m.vertex_count() as usize;
     m.add_skin(80, 40, B_NECK_SKIN, MAT_FABRIC, Vec3::new(0.0, 0.25, -0.018), |u, v| {
         // Shade under the helmet and at the root of the neck.
@@ -898,8 +902,8 @@ fn add_sweep_z(
 }
 
 /// Full, rounded foot: a white heel-and-instep shell on the foot bone, a separate toe cap on the toe
-/// bone (hinged at `TOE_HINGE`), a black sole with a slight welt under both, and a dark hinge barrel
-/// with satin bearing caps in the split between them.
+/// bone (hinged at `TOE_HINGE`), a black sole with a slight welt under both, and a black hinge barrel in
+/// the split between them.
 fn build_foot(m: &mut Mesh, b_ft: u32, b_toe: u32) {
     let floor = -ANKLE_Y;
     let rear_w = |z: f32| 0.0370 + 0.0110 * smoothstep(-0.040, 0.090, z);
@@ -923,11 +927,7 @@ fn build_foot(m: &mut Mesh, b_ft: u32, b_toe: u32) {
     add_sweep_z(m, b_toe, MAT_GRAPHITE_MATTE, 0.60, TOE_HINGE, (0.1075, 0.2120), (0.004, 0.049), wall, |z| {
         (toe_w(z) + 0.0018, floor + 0.0005 + toe_lift(z), floor + 0.0175 + toe_lift(z))
     });
-    m.add_disc_axis(TOE_HINGE, Vec3::X, 0.0076, 0.094, 0.0012, 24, MAT_TITANIUM_DARK, 0.50, b_ft, 0.30);
-    for s2 in [-1.0f32, 1.0] {
-        let cap = TOE_HINGE.add(Vec3::new(s2 * 0.0475, 0.0, 0.0));
-        m.add_disc_axis(cap, Vec3::X, 0.0056, 0.0020, 0.0005, 16, MAT_CHROME_SATIN, 0.90, b_ft, 0.10);
-    }
+    m.add_disc_axis(TOE_HINGE, Vec3::X, 0.0076, 0.094, 0.0012, 24, MAT_GRAPHITE_MATTE, 0.50, b_ft, 0.0);
 }
 
 #[cfg(test)]
