@@ -3,7 +3,8 @@
 //   1. 1024x1024 directional shadow depth pass, read back with soft 16-tap filters
 //   2. Scene, 4x multisampled: backdrop, an etched floor that dissolves into it, the mirrored
 //      figure, then the figure (Cook-Torrance GGX with a clearcoat; white shells reflect a studio
-//      softbox, black parts a hall of arched windows; panel lines are drawn per pixel)
+//      softbox, black parts a hall of arched windows; panel lines are drawn per pixel), then the
+//      menu words of words.js
 //   3. Monochrome ACES Filmic post pass (soft bloom on the brightest lights + anti-banding grain)
 
 const MAT4_TMP = new Float32Array(16);
@@ -22,7 +23,7 @@ const BONE_AT = `mat4 boneAt(float bone) {
 // The scene is stored in 10 bits per channel under an invertible tone curve. Multisampling then
 // averages what the eye sees, so black limbs keep clean edges against the white hall, and the
 // format needs no extension.
-const ENCODE = `vec3 encode(vec3 c) { return sqrt(c / (1.0 + c)); }`;
+export const ENCODE = `vec3 encode(vec3 c) { return sqrt(c / (1.0 + c)); }`;
 const DECODE = `vec3 decode(vec3 e) { return e * e / max(1.0 - e * e, 1e-3); }`;
 
 export function mat4Perspective(out, fovY, aspect, near, far) {
@@ -113,15 +114,15 @@ const SKY_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform vec2 uResolution;
-uniform vec3 uCamPos;
-uniform float uTime;
+uniform vec2 uLens;  // where the figure stands on the page: its light moves along
+uniform vec3 uMist;  // height where the mist is full, height where it starts, strength; 0 = plain backdrop
 out vec4 outColor;
 ${ENCODE}
 
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float aspect = uResolution.x / max(uResolution.y, 1.0);
-  vec2 pa = vec2(p.x * aspect, p.y);
+  vec2 pa = vec2((p.x - uLens.x) * aspect, p.y - uLens.y);
 
   // Serene "lab in heaven" alabaster cyclorama backdrop with crisp tonal depth:
   // sculpted cool-grey floor edge -> luminous studio horizon -> clean overhead oculus glow.
@@ -138,7 +139,7 @@ void main() {
   float pillar = exp(-pa.x * pa.x * 2.2) * smoothstep(-0.75, 0.30, p.y);
   bg += vec3(0.042) * pillar;
 
-  outColor = vec4(encode(bg), 1.0);
+  outColor = vec4(encode(bg), uMist.z > 0.0 ? uMist.z * (1.0 - smoothstep(uMist.x, uMist.y, p.y)) : 1.0);
 }`;
 
 const PBR_VS = `#version 300 es
@@ -370,10 +371,6 @@ float evalPanels(vec3 p, float boneF, float aa) {
     // Back: service hatch over a spine line.
     cut = abs(boxLine(p.xy - vec2(0.0, 0.082), vec2(0.064, 0.078), 0.024));
     cut = min(cut, segLine(p.xy, vec2(0.0, 0.004), vec2(0.0, -0.2)));
-  } else if (b == 12 || b == 15) {
-    // Upper arm: a short split above the ring seam.
-    if (p.z > 0.0) cut = segLine(vec2(ax, p.y), vec2(0.030, -0.1255), vec2(0.030, -0.106));
-    if (b == 12 ? p.x > 0.0 : p.x < 0.0) cut = 1.0; // outer side only
   } else if (b == 13 || b == 16) {
     // Forearm: shell split along the underside.
     if (p.z < 0.0) cut = segLine(p.xy, vec2(0.0, -0.122), vec2(0.0, -0.3));
@@ -689,7 +686,7 @@ function compile(gl, type, src) {
   return s;
 }
 
-function link(gl, vsSrc, fsSrc) {
+export function link(gl, vsSrc, fsSrc) {
   const p = gl.createProgram();
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vsSrc));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fsSrc));
@@ -737,8 +734,8 @@ export class HumanoidRenderer {
     }
     this.uSky = {
       res: gl.getUniformLocation(this.skyProg, "uResolution"),
-      camPos: gl.getUniformLocation(this.skyProg, "uCamPos"),
-      time: gl.getUniformLocation(this.skyProg, "uTime"),
+      lens: gl.getUniformLocation(this.skyProg, "uLens"),
+      mist: gl.getUniformLocation(this.skyProg, "uMist"),
     };
     this.uPbr = {
       vp: gl.getUniformLocation(this.pbrProg, "uVP"),
@@ -857,10 +854,14 @@ export class HumanoidRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  render(bones, hud, camPos, camTarget, fovDeg) {
+  // lens: how far the figure stands from the middle of the page, in half pages.
+  // mist: backdrop drawn over the foot of the figure, see SKY_FS. drawOver: draws last into the scene.
+  render(bones, hud, { eye: camPos, target: camTarget, fov: fovDeg, lens, mist }, drawOver) {
     const gl = this.gl;
     const aspect = this.w / Math.max(this.h, 1);
     mat4Perspective(this.proj, fovDeg * Math.PI / 180, aspect, 0.08, 40.0);
+    this.proj[8] = -lens[0];
+    this.proj[9] = -lens[1];
     mat4LookAt(this.view, camPos, camTarget, [0, 1, 0]);
     mat4Mul(this.vp, this.proj, this.view);
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.boneUbo);
@@ -890,8 +891,8 @@ export class HumanoidRenderer {
     gl.disable(gl.STENCIL_TEST);
     gl.useProgram(this.skyProg);
     gl.uniform2f(this.uSky.res, this.w, this.h);
-    gl.uniform3fv(this.uSky.camPos, camPos);
-    gl.uniform1f(this.uSky.time, hud[8]);
+    gl.uniform2fv(this.uSky.lens, lens);
+    gl.uniform3f(this.uSky.mist, 0, 0, 0);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -944,6 +945,18 @@ export class HumanoidRenderer {
     gl.cullFace(gl.BACK);
     gl.uniform1f(this.uPbr.mirror, 1.0);
     drawFigure();
+
+    // 2d. Mist over the foot of the figure, then the menu words
+    gl.bindVertexArray(this.emptyVao);
+    if (mist[2] > 0) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.useProgram(this.skyProg);
+      gl.uniform3fv(this.uSky.mist, mist);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+    }
+    drawOver();
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.resolveFbo);

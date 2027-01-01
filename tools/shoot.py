@@ -1,6 +1,6 @@
 """Render verification screenshots of the live page in headless Chrome (SwiftShader WebGL2).
 
-    python tools/shoot.py NAME[:QUERY] ...      e.g.  full  bust:cam=bust  h2:cam=bust&hover=2
+    python tools/shoot.py NAME[:QUERY] ...      e.g.  bust  full:cam=full  h2:hover=2
 
 Serves the repo root, opens `/?shot=1&upload=NAME&QUERY` once per shot, and saves the PNG that
 main.js POSTs to `/__shot/NAME` as `shots/NAME.png`. Query keys main.js reads: cam, hover, yaw,

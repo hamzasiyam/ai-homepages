@@ -73,10 +73,10 @@ pub extern "C" fn engine_set_hover(ptr: *mut Engine, idx: i32) {
 }
 
 #[no_mangle]
-pub extern "C" fn engine_set_pointer(ptr: *mut Engine, nx: f32, ny: f32, active: i32) {
+pub extern "C" fn engine_set_look(ptr: *mut Engine, x: f32, y: f32, z: f32) {
     if ptr.is_null() { return; }
     let eng = unsafe { &mut *ptr };
-    eng.rig.set_pointer(nx, ny, active != 0);
+    eng.rig.set_look(math::Vec3::new(x, y, z));
 }
 
 #[no_mangle]
@@ -131,6 +131,7 @@ mod tests {
         let mut yaw_right = 0.0f32;
         for target in [-1, 0, 2, 3, 5, -1] {
             eng.rig.set_hover(target);
+            eng.rig.set_look(if target < 0 { math::Vec3::new(0.0, 1.62, 2.2) } else { rig::TEST_LOOKS[0][target as usize] });
             for _ in 0..45 {
                 eng.rig.step(1.0 / 60.0);
             }

@@ -12,16 +12,28 @@
 use crate::anatomy::*;
 use crate::math::{clamp, two_bone_ik, Mat4, Spring, Vec3};
 
-/// 3D world-space anchor positions corresponding to the 6 menu items:
+/// Points to look at while each menu item is hovered, for the tests: beside the robot, then further
+/// round and lower or higher than its neck can follow, as after a full orbit of the camera.
 ///   0, 1, 2 = Left  (top, middle, bottom)
 ///   3, 4, 5 = Right (top, middle, bottom)
-pub const MENU_TARGETS: [Vec3; 6] = [
-    Vec3::new(-1.12, 1.66, 0.58), // L0 top
-    Vec3::new(-1.18, 1.24, 0.62), // L1 mid
-    Vec3::new(-1.08, 0.80, 0.58), // L2 bottom
-    Vec3::new(1.12, 1.66, 0.58),  // R0 top
-    Vec3::new(1.18, 1.24, 0.62),  // R1 mid
-    Vec3::new(1.08, 0.80, 0.58),  // R2 bottom
+#[cfg(test)]
+pub const TEST_LOOKS: [[Vec3; 6]; 2] = [
+    [
+        Vec3::new(-1.12, 1.66, 0.58),
+        Vec3::new(-1.18, 1.24, 0.62),
+        Vec3::new(-1.08, 0.80, 0.58),
+        Vec3::new(1.12, 1.66, 0.58),
+        Vec3::new(1.18, 1.24, 0.62),
+        Vec3::new(1.08, 0.80, 0.58),
+    ],
+    [
+        Vec3::new(1.00, 2.90, -0.60),
+        Vec3::new(1.00, 0.20, -0.60),
+        Vec3::new(-1.00, 0.20, -0.60),
+        Vec3::new(-1.00, 2.90, -0.60),
+        Vec3::new(-1.00, 0.20, -0.60),
+        Vec3::new(1.00, 0.20, -0.60),
+    ],
 ];
 
 /// Subtle personality profile per menu item (curiosity head roll, poise gesture).
@@ -47,9 +59,8 @@ pub struct Rig {
     pub bones: [Mat4; MAX_BONES],
     pub time: f32,
     pub hover_index: i32, // -1 = none, 0..=5 = menu item
-    pub pointer_x: f32,   // normalized -1..1
-    pub pointer_y: f32,   // normalized -1..1
-    pub pointer_active: bool,
+    /// World point to look at: the hovered word or the pointer, as the camera sees them.
+    pub look: Vec3,
 
     // Gaze state, exported with the time as the HUD block
     pub head_eye_world: Vec3,
@@ -131,9 +142,7 @@ impl Rig {
             bones: [Mat4::IDENTITY; MAX_BONES],
             time: 0.0,
             hover_index: -1,
-            pointer_x: 0.0,
-            pointer_y: 0.0,
-            pointer_active: false,
+            look: Vec3::new(0.0, 1.62, 2.2),
 
             head_eye_world: Vec3::new(0.0, 1.62, 0.08),
             target_world: Vec3::new(0.0, 1.62, 2.2),
@@ -228,10 +237,11 @@ impl Rig {
         }
     }
 
-    pub fn set_pointer(&mut self, nx: f32, ny: f32, active: bool) {
-        self.pointer_x = clamp(nx, -1.0, 1.0);
-        self.pointer_y = clamp(ny, -1.0, 1.0);
-        self.pointer_active = active;
+    pub fn set_look(&mut self, p: Vec3) {
+        // One NaN would stay in the springs for good.
+        if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() {
+            self.look = p;
+        }
     }
 
     pub fn step(&mut self, raw_dt: f32) {
@@ -276,22 +286,11 @@ impl Rig {
             }
         }
 
-        // --- Compute active gaze target in world space ---
+        // --- Glide to the point to look at ---
         let hovering = self.hover_index >= 0;
-        let (raw_tx, raw_ty, raw_tz) = if hovering {
-            let p = MENU_TARGETS[self.hover_index as usize];
-            (p.x, p.y, p.z)
-        } else if self.pointer_active {
-            // Serene reduced-gain idle tracking of pointer
-            (self.pointer_x * 0.85, 1.56 - self.pointer_y * 0.48, 1.65)
-        } else {
-            // Contemplative breathing sway
-            (breath_slow * 0.14, 1.62 + (self.time * 0.65).sin() * 0.04, 2.2)
-        };
-
-        let fx = self.focus_x.step(raw_tx, dt);
-        let fy = self.focus_y.step(raw_ty, dt);
-        let fz = self.focus_z.step(raw_tz, dt);
+        let fx = self.focus_x.step(self.look.x, dt);
+        let fy = self.focus_y.step(self.look.y, dt);
+        let fz = self.focus_z.step(self.look.z, dt);
         self.target_world = Vec3::new(fx, fy, fz);
 
         // Compute relative angles from head origin

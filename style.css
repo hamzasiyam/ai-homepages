@@ -1,13 +1,19 @@
-/* Lab in Heaven — pure black, white, and cool architectural grey.
-   Clear typography, generous negative space, zero AI-slop cards/gradients/pills. */
+/* Lab in Heaven: black, white, and cool architectural grey, in one typeface.
+   The menu words and the title are drawn by words.js where their text stands here. */
+
+/* Jost, Latin subset, weights 100 to 900. Licence: fonts/OFL.txt */
+@font-face {
+  font-family: "Jost";
+  src: url("./fonts/jost.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
 
 :root {
   --bg: #f4f5f7;
   --ink: #0e1013;
-  --ink-mid: rgba(14, 16, 19, 0.76);
-  --rule: rgba(14, 16, 19, 0.14);
-  --font-sans: "Inter", "Helvetica Neue", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", "IBM Plex Mono", "Cascadia Mono", ui-monospace, monospace;
+  --margin: clamp(24px, 4.5vw, 96px);
+  --word: clamp(24px, min(3.7vw, 8vh), 96px);
 }
 
 *,
@@ -25,10 +31,19 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--ink);
-  font-family: var(--font-sans);
+  font-family: "Jost", "Futura", "Century Gothic", sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: geometricPrecision;
   user-select: none;
+}
+
+button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
 }
 
 #scene {
@@ -45,202 +60,182 @@ body {
   cursor: grabbing;
 }
 
-/* Flanking 3 + 3 Menu Rails */
+/* Three words on each side */
 .menu-rail {
   position: fixed;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: clamp(74px, calc(9.5vh + 30px), 138px);
+  gap: clamp(8px, 7.5vh, 96px);
   z-index: 10;
-  width: clamp(190px, 19vw, 270px);
 }
 
 .menu-left {
-  left: clamp(28px, 4.5vw, 72px);
-  align-items: flex-start;
-  text-align: left;
+  left: var(--margin);
 }
 
 .menu-right {
-  right: clamp(28px, 4.5vw, 72px);
-  align-items: flex-end;
-  text-align: right;
+  right: var(--margin);
 }
 
 .menu-item {
-  background: none;
-  border: none;
-  padding: 12px 0;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  cursor: pointer;
-  color: var(--ink);
-  position: relative;
-  text-align: inherit;
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
-}
-
-.menu-left .menu-item {
-  align-items: flex-start;
+  display: block;
+  padding: 0.5em 0;
+  font-size: var(--word);
+  line-height: 1.3;
+  text-align: left;
 }
 
 .menu-right .menu-item {
-  align-items: flex-end;
+  text-align: right;
 }
 
-.item-label {
-  font-size: clamp(18px, 1.65vw, 24px);
-  font-weight: 300;
-  letter-spacing: 0.02em;
-  line-height: 1.08;
-  color: var(--ink);
-  transition: letter-spacing 320ms cubic-bezier(0.22, 1, 0.36, 1);
+.item-label,
+.spec-title {
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-body.has-hover .menu-item:not(.is-hovered) {
-  opacity: 0.34;
+.has-words .item-label,
+.has-words .spec-title {
+  color: transparent;
 }
 
-.menu-item.is-hovered,
-.menu-item:hover,
-.menu-item:focus-visible {
+/* A raised word already answers the keyboard: it steps forward and lights up. */
+.has-words .menu-item:focus-visible {
   outline: none;
-}
-
-.menu-left .menu-item.is-hovered,
-.menu-left .menu-item:hover {
-  transform: translateX(8px);
-}
-
-.menu-right .menu-item.is-hovered,
-.menu-right .menu-item:hover {
-  transform: translateX(-8px);
-}
-
-.menu-item.is-hovered .item-label,
-.menu-item:hover .item-label {
-  letter-spacing: 0.05em;
 }
 
 /* Says why the scene cannot run; empty otherwise */
 .page-error {
   position: fixed;
   bottom: 24px;
-  left: 40px;
+  left: var(--margin);
+  right: var(--margin);
   margin: 0;
-  font-size: 13px;
+  font-size: 16px;
   z-index: 10;
   pointer-events: none;
 }
 
-/* Specification Drawer (appears only when user clicks an item) */
-.spec-drawer {
+/* The text of an item, beside the robot */
+.spec {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(400px, 90vw);
-  background: #fff;
-  border-left: 1px solid var(--rule);
-  padding: 40px 36px;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 18px;
-  transform: translateX(102%);
-  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
+  top: 50%;
+  right: var(--margin);
+  width: min(23.5em, 36vw);
+  max-height: 100%;
+  padding: 20px 0;
+  overflow: hidden auto;
+  transform: translateY(-50%);
+  font-size: clamp(17px, 1.2vw, 28px);
+  z-index: 20;
+  visibility: hidden;
+  transition: visibility 0s 200ms;
 }
 
-.spec-drawer.is-open {
-  transform: translateX(0);
-  pointer-events: auto;
+.spec.is-left {
+  right: auto;
+  left: var(--margin);
 }
 
-.spec-close {
-  position: absolute;
-  top: 28px;
-  right: 36px;
-  background: none;
-  border: none;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.22em;
-  color: var(--ink-mid);
-  cursor: pointer;
-}
-
-.spec-close:hover {
-  color: var(--ink);
-}
-
-.spec-index {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.28em;
-  color: var(--ink-mid);
+.spec.is-open {
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .spec-title {
   margin: 0;
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: min(4.3em, 6.6vw);
+  line-height: 1.25;
 }
 
+.spec-body,
+.spec-metrics,
+.spec-close {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.spec.is-open > * {
+  opacity: 1;
+  transform: none;
+  transition-duration: 620ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.spec.is-open .spec-body { transition-delay: 200ms; }
+.spec.is-open .spec-metrics { transition-delay: 290ms; }
+.spec.is-open .spec-close { transition-delay: 380ms; }
+
 .spec-body {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.65;
+  margin: 0.7em 0 0;
+  font-weight: 450;
+  line-height: 1.55;
 }
 
 .spec-metrics {
-  margin: 12px 0 0;
-  padding-top: 16px;
-  border-top: 1px solid var(--rule);
+  margin: 1.6em 0 0;
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 10px 20px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.spec-metrics dt {
-  color: var(--ink-mid);
+  grid-template-columns: auto 1fr;
+  gap: 0.4em 1.8em;
+  line-height: 1.35;
 }
 
 .spec-metrics dd {
   margin: 0;
-  color: var(--ink);
+  font-weight: 600;
 }
 
-@media (max-width: 780px) {
-  .page-error { left: 20px; right: 20px; }
-  .menu-rail { width: 132px; gap: 48px; }
-  .menu-left { left: 16px; }
-  .menu-right { right: 16px; }
-  .item-label { font-size: 13px; }
+.spec-close {
+  margin-top: 1.5em;
+  padding: 0.3em 0;
+  font-weight: 600;
 }
 
-/* Upright phones: the figure fills the width, so the words stand beside its legs. */
-@media (max-aspect-ratio: 2/3) {
-  .menu-rail { top: auto; bottom: 7.5vh; gap: calc(4.3vh + 12px); transform: none; }
+.spec-close:focus-visible {
+  outline: none;
+  text-decoration: underline 2px;
+  text-underline-offset: 0.3em;
+}
+
+/* Tall pages: the bust fades into mist, and the words stand in it. Same split as in main.js. */
+@media (max-aspect-ratio: 9/10) {
+  :root {
+    --margin: clamp(20px, 6vw, 64px);
+    --word: clamp(20px, 6.4vw, 48px);
+  }
+
+  .menu-rail {
+    top: auto;
+    bottom: 5vh;
+    gap: 1.2vh;
+    transform: none;
+  }
+
+  .spec,
+  .spec.is-left {
+    top: 40%;
+    right: var(--margin);
+    bottom: 0;
+    left: var(--margin);
+    width: auto;
+    padding-top: 0;
+    font-size: clamp(15px, 2vh, 21px);
+    transform: none;
+  }
+
+  .spec-title {
+    font-size: clamp(34px, 10.5vw, 76px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu-item,
-  .spec-drawer {
-    transition-duration: 0.01ms !important;
+  .spec-body,
+  .spec-metrics,
+  .spec-close {
+    transform: none;
   }
 }

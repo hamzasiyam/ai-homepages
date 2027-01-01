@@ -495,8 +495,9 @@ fn build_torso(m: &mut Mesh) {
 
         // Dish behind the opening: down the wall, then in to the shoulder drive.
         let dish = |u: f32, v: f32| {
-            let (a, t) = arm_hole(u * TAU, -0.004);
-            let e = torso_at(a, t).sub(torso_normal(a, t).scale(0.0095));
+            // It starts close behind the rolled edge: a wider gap would show the open shell.
+            let (a, t) = arm_hole(u * TAU, -0.0065);
+            let e = torso_at(a, t).sub(torso_normal(a, t).scale(0.0080));
             let c = Vec3::new(0.104, SHOULDER_FROM_CLAV_Y + CLAV_Y, -0.002);
             let floor = |k: f32| Vec3::new(c.x + (e.x - 0.016 - c.x) * k, c.y + (e.y - c.y) * k, c.z + (e.z - c.z) * k);
             mirror(spline3(&[e, e.sub(Vec3::X.scale(0.010)), floor(0.90), floor(0.66), floor(0.33), floor(0.02)], v))
@@ -932,13 +933,14 @@ fn build_foot(m: &mut Mesh, b_ft: u32, b_toe: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rig::{Rig, MENU_TARGETS};
+    use crate::rig::{Rig, TEST_LOOKS};
 
     /// Runs `check` at rest and on every menu item, on the way there and once settled.
     fn in_every_pose(mut check: impl FnMut(&Rig, i32)) {
         let mut rig = Rig::new();
-        for target in (-1..MENU_TARGETS.len() as i32).chain([-1]) {
+        for (looks, target) in TEST_LOOKS.iter().flat_map(|l| (-1..6).chain([-1]).map(move |t| (l, t))) {
             rig.set_hover(target);
+            rig.set_look(if target < 0 { Vec3::new(0.0, 1.62, 2.2) } else { looks[target as usize] });
             for step in 1..=240 {
                 rig.step(1.0 / 60.0);
                 if [12, 30, 60, 240].contains(&step) {

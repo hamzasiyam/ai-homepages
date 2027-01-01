@@ -1,19 +1,18 @@
 import { BONE_COUNT, HumanoidRenderer } from "./renderer.js";
+import { Words } from "./words.js";
 
 const SPECS = [
   {
-    index: "01",
     title: "Architecture",
     body: "Sixty-six bone frames carry full, rounded ceramic shells over a matte black core. Every shell ends in a rolled edge, so each panel gap is real geometry. Only the black sleeves of the neck and waist flex.",
     metrics: [
       ["Rig Hierarchy", "66 Bone Frames"],
-      ["Hand Articulation", "5 Fingers x 3 Phalanges"],
+      ["Hand Articulation", "5 Fingers × 3 Phalanges"],
       ["Shell Material", "Clearcoat Ceramic"],
       ["Build Runtime", "Zero-Dependency Rust"],
     ],
   },
   {
-    index: "02",
     title: "Perception",
     body: "Hovering triggers an authentic vestibulo-ocular sequence: two lights behind the black visor wake, blink, and dart ahead with micro-saccades, then hold the target while the helmet turns in to meet it.",
     metrics: [
@@ -24,7 +23,6 @@ const SPECS = [
     ],
   },
   {
-    index: "03",
     title: "Kinematics",
     body: "Each gaze runs down the body: helmet, neck, chest, hips. The neck and waist sleeves blend along four bones each, so they twist without a crease. Analytical two-bone leg inverse kinematics keeps both toe caps planted while the free heel peels up through each weight shift.",
     metrics: [
@@ -35,18 +33,16 @@ const SPECS = [
     ],
   },
   {
-    index: "04",
     title: "Telemetry",
     body: "Procedural geometry generation, physics integration, and matrix composition run inside a compact WebAssembly module written in pure Rust. Typed-array views expose bone palettes to WebGL2 without copying.",
     metrics: [
-      ["Core Binary", "Rust -> wasm32"],
+      ["Core Binary", "Rust to wasm32"],
       ["External Crates", "None"],
       ["Memory Transfer", "Zero-Copy Float32"],
       ["Bone Buffer", "4.13 KB Uniform Block"],
     ],
   },
   {
-    index: "05",
     title: "Material",
     body: "Cook-Torrance GGX shading pairs satin white shells with a thin clearcoat. The visor and the polished black joints mirror a hall of tall arched windows, while matte black sleeves absorb the light between them.",
     metrics: [
@@ -57,7 +53,6 @@ const SPECS = [
     ],
   },
   {
-    index: "06",
     title: "Synthesis",
     body: "Restrained to pure black, white, and cool architectural grey inside an alabaster cyclorama chamber.",
     metrics: [
@@ -69,29 +64,46 @@ const SPECS = [
   },
 ];
 
+// Orbit angles and distance. The height and lens follow from the distance, see viewAt.
 const CAM_PRESETS = {
-  full: { yaw: 0.0, pitch: 0.04, dist: 3.12, targetY: 0.86, fov: 35 },
-  bust: { yaw: 0.42, pitch: 0.03, dist: 1.10, targetY: 1.47, fov: 30 },
-  profile: { yaw: -0.95, pitch: 0.02, dist: 0.66, targetY: 1.55, fov: 30 },
+  full: { yaw: 0.0, pitch: 0.04, dist: 3.12 },
+  bust: { yaw: 0.42, pitch: 0.03, dist: 1.10 },
+  profile: { yaw: -0.95, pitch: 0.02, dist: 0.66 },
 };
 
 const params = new URLSearchParams(window.location.search);
 const shotMode = params.get("shot");
 const initialHover = params.has("hover") ? parseInt(params.get("hover"), 10) : -1;
-const initialPreset = params.get("cam") || "full";
 const initialYaw = params.has("yaw") ? parseFloat(params.get("yaw")) : null;
 const initialPitch = params.has("pitch") ? parseFloat(params.get("pitch")) : null;
 const initialDist = params.has("dist") ? parseFloat(params.get("dist")) : null;
 const initialTargetY = params.has("ty") ? parseFloat(params.get("ty")) : null;
 
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+
+// The scene draws the menu words raised from its wall. Their HTML text is transparent then, and stays
+// for the layout, the pointer, and screen readers. It shows when the scene cannot draw them.
+function sceneHasWords(on) {
+  document.body.classList.toggle("has-words", on);
+}
+
 function showError(text) {
   document.getElementById("page-error").textContent = text;
+  sceneHasWords(false);
 }
 
 async function boot() {
+  sceneHasWords(true);
   const canvas = document.getElementById("scene");
+  const rails = document.querySelectorAll(".menu-rail");
   const menuButtons = Array.from(document.querySelectorAll(".menu-item"));
-  const drawer = document.getElementById("spec-drawer");
+  const labels = menuButtons.map((b) => b.querySelector(".item-label"));
+  const spec = document.getElementById("spec");
+  const title = document.getElementById("spec-title");
+  const closeButton = document.getElementById("spec-close");
+
+  const { fontWeight, fontFamily } = getComputedStyle(labels[0]);
+  const fontReady = document.fonts.load(`${fontWeight} 1em ${fontFamily}`).catch(() => {});
 
   const wasmRes = await fetch("./pkg/humanoid.wasm");
   if (!wasmRes.ok) throw new Error(`Failed to fetch humanoid.wasm (${wasmRes.status})`);
@@ -110,37 +122,78 @@ async function boot() {
 
   const renderer = new HumanoidRenderer(canvas, verts, indices);
 
-  // Camera state with smooth damped orbiting
-  const p0 = CAM_PRESETS[initialPreset] || CAM_PRESETS.full;
-  let cam = {
-    yaw: initialYaw ?? p0.yaw,
-    pitch: initialPitch ?? p0.pitch,
-    dist: initialDist ?? p0.dist,
-    targetY: initialTargetY ?? p0.targetY,
-    fov: p0.fov,
-  };
-  let camGoal = { ...cam };
+  // A slow font must not hold back the robot for long.
+  await Promise.race([fontReady, new Promise((ok) => setTimeout(ok, 2500))]);
+  const words = new Words(renderer.gl, labels.map((l) => l.textContent), [fontWeight, fontFamily]);
+  sceneHasWords(words.ready);
 
-  function setPreset(name) {
-    const p = CAM_PRESETS[name];
-    if (!p) return;
-    camGoal = { ...p };
+  let W = 1, H = 1, tall = false, shore = 0, labelEm = 1, titleEm = 1;
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    tall = W < 0.9 * H; // same split as in style.css
+    shore = 1 - 2 * rails[0].getBoundingClientRect().top / H; // top of the words, -1..1
+    labelEm = parseFloat(getComputedStyle(labels[0]).fontSize);
+    titleEm = parseFloat(getComputedStyle(title).fontSize);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.ensureSize(Math.floor(W * dpr), Math.floor(H * dpr));
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // ---- Camera: an orbit around the figure, damped
+  const p0 = CAM_PRESETS[params.get("cam")] || CAM_PRESETS.bust;
+  const cam = { yaw: initialYaw ?? p0.yaw, pitch: initialPitch ?? p0.pitch, dist: initialDist ?? p0.dist };
+  let camGoal = { ...cam };
+  const lens = [0, 0];       // where the figure stands on the page, from the middle, in half pages
+  const mist = [0, 0, 0];    // see render() in renderer.js
+  const lean = [0, 0];       // the viewer leans toward the pointer, -1..1
+  let view = null;
+
+  // What an orbit distance shows: the whole figure from far, the bust near, the face closest.
+  function viewAt({ yaw, pitch, dist }) {
+    const far = clamp((dist - 1.10) / 2.02, 0, 1);
+    // The bust needs room beside it for the words. A tall page shows it above them instead.
+    const room = tall ? clamp(0.6 * H / W, 1.2, 1.35) : clamp(1.9 * H / W, 1, 2.1);
+    const d = dist * (room + (1 - room) * far);
+    const y = initialTargetY ?? 1.47 - 0.61 * far + 0.08 * clamp((1.10 - dist) / 0.44, 0, 1);
+    const back = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+    return { yaw, pitch, dist: d, back, target: [0, y, 0], eye: [back[0] * d, y + back[1] * d, back[2] * d], fov: 30 + 5 * far, lens, mist };
   }
 
-  // Hover & click wiring for 3 left + 3 right menu items
+  // The robot looks at the point behind a spot on the page, at a share k of the way to the figure.
+  function lookThrough(x, y, k) {
+    const { yaw, pitch, dist, back, target, fov } = view;
+    const half = Math.tan(fov * Math.PI / 360) * dist * k;
+    const right = (2 * x / W - 1 - lens[0]) * half * W / H;
+    const up = (1 - 2 * y / H - lens[1]) * half;
+    const d = dist * (1 - k), sp = Math.sin(pitch);
+    ex.engine_set_look(eng,
+      back[0] * d + Math.cos(yaw) * right - Math.sin(yaw) * sp * up,
+      target[1] + back[1] * d + Math.cos(pitch) * up,
+      back[2] * d - Math.sin(yaw) * right - Math.cos(yaw) * sp * up);
+  }
+
+  // ---- Menu: hovering an item turns the robot to it, a click opens its text
   let hoveredIdx = -1;
+  let openIdx = -1;
+  let active = -1;           // the item the robot looks at
+  let opener = null;         // takes the focus back when its text closes
+  let pointer = null;
+
+  function update() {
+    active = openIdx >= 0 ? openIdx : hoveredIdx;
+    ex.engine_set_hover(eng, active);
+  }
 
   function applyHover(idx) {
     hoveredIdx = idx;
-    ex.engine_set_hover(eng, idx);
-    document.body.classList.toggle("has-hover", idx >= 0);
-    menuButtons.forEach((b, i) => b.classList.toggle("is-hovered", i === idx));
+    update();
   }
 
-  function openSpec(idx) {
+  function openSpec(idx, byKeyboard) {
     const s = SPECS[idx];
-    document.getElementById("spec-index").textContent = s.index;
-    document.getElementById("spec-title").textContent = s.title;
+    title.textContent = s.title;
     document.getElementById("spec-body").textContent = s.body;
     const dl = document.getElementById("spec-metrics");
     dl.innerHTML = "";
@@ -149,68 +202,68 @@ async function boot() {
       const dd = document.createElement("dd"); dd.textContent = v;
       dl.append(dt, dd);
     }
-    drawer.classList.add("is-open");
-    drawer.setAttribute("aria-hidden", "false");
+    spec.classList.toggle("is-left", idx < 3);
+    opener = byKeyboard ? menuButtons[idx] : null; // focus turns the robot, a pointer already does
+    showSpec(idx);
+    closeButton.focus({ preventScroll: true });
   }
 
-  document.getElementById("spec-close").addEventListener("click", () => {
-    drawer.classList.remove("is-open");
-    drawer.setAttribute("aria-hidden", "true");
-  });
+  function closeSpec() {
+    if (openIdx < 0) return;
+    showSpec(-1);
+    opener?.focus({ preventScroll: true });
+  }
 
+  function showSpec(idx) {
+    openIdx = idx;
+    spec.classList.toggle("is-open", idx >= 0);
+    spec.inert = idx < 0;
+    rails.forEach((r) => { r.inert = idx >= 0; });
+    update();
+  }
+
+  closeButton.addEventListener("click", closeSpec);
   menuButtons.forEach((btn, i) => {
     btn.addEventListener("pointerenter", () => applyHover(i));
     btn.addEventListener("pointerleave", () => applyHover(-1));
     btn.addEventListener("focus", () => applyHover(i));
     btn.addEventListener("blur", () => applyHover(-1));
-    btn.addEventListener("click", () => openSpec(i));
+    btn.addEventListener("click", (e) => openSpec(i, e.detail === 0));
   });
 
-  // Pointer orbit + idle gaze tracking + zoom
-  let dragging = false;
-  let lastX = 0;
-  let lastY = 0;
+  // ---- Pointer: drag to orbit, scroll to zoom
+  let drag = null;
 
   canvas.addEventListener("pointerdown", (e) => {
-    dragging = true;
-    lastX = e.clientX;
-    lastY = e.clientY;
+    drag = { x: e.clientX, y: e.clientY, moved: 0 };
     canvas.setPointerCapture(e.pointerId);
   });
 
   window.addEventListener("pointermove", (e) => {
-    const nx = (e.clientX / window.innerWidth) * 2 - 1;
-    const ny = (e.clientY / window.innerHeight) * 2 - 1;
-    ex.engine_set_pointer(eng, nx, ny, 1);
-
-    if (dragging) {
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      camGoal.yaw -= dx * 0.0075;
-      camGoal.pitch = Math.max(-0.22, Math.min(0.68, camGoal.pitch + dy * 0.0055));
-    }
+    pointer = { x: e.clientX, y: e.clientY };
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag = { ...pointer, moved: drag.moved + Math.abs(dx) + Math.abs(dy) };
+    camGoal.yaw -= dx * 0.0075;
+    camGoal.pitch = clamp(camGoal.pitch + dy * 0.0055, -0.22, 0.68);
   });
 
-  window.addEventListener("pointerup", () => { dragging = false; });
-  window.addEventListener("pointerleave", () => ex.engine_set_pointer(eng, 0, 0, 0));
+  window.addEventListener("pointerup", () => {
+    if (drag && drag.moved < 6) closeSpec(); // a plain click beside the text
+    drag = null;
+  });
+  window.addEventListener("pointercancel", () => { drag = null; });
+  document.documentElement.addEventListener("pointerleave", () => { pointer = null; });
 
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
-    camGoal.dist = Math.max(0.42, Math.min(4.8, camGoal.dist + e.deltaY * 0.0018));
-    // Gently lift camera target toward head as user zooms right in!
-    const t = Math.max(0, Math.min(1, (2.2 - camGoal.dist) / 1.7));
-    camGoal.targetY = 0.86 + t * 0.69;
+    camGoal.dist = clamp(camGoal.dist + e.deltaY * 0.0018, 0.42, 4.8);
   }, { passive: false });
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      drawer.classList.remove("is-open");
-      drawer.setAttribute("aria-hidden", "true");
-    } else if (e.key === "1") setPreset("full");
-    else if (e.key === "2") setPreset("bust");
-    else if (e.key === "3") setPreset("profile");
+    const preset = { 1: "full", 2: "bust", 3: "profile" }[e.key];
+    if (e.key === "Escape") closeSpec();
+    else if (preset) camGoal = { ...CAM_PRESETS[preset] };
   });
 
   canvas.addEventListener("webglcontextlost", (e) => {
@@ -218,51 +271,82 @@ async function boot() {
     showError("WebGL context lost. Reload page to resume.");
   });
 
-  function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    renderer.ensureSize(Math.floor(window.innerWidth * dpr), Math.floor(window.innerHeight * dpr));
+  // ---- Motion: everything glides to its goal, and the camera starts there
+  const calm = shotMode || window.matchMedia("(prefers-reduced-motion: reduce)").matches; // no swaying view
+  const glide = (list, key, goal, rate, dt) => {
+    list[key] += (goal - list[key]) * (shotMode || !view ? 1 : 1 - Math.exp(-dt * rate));
+  };
+  const poses = labels.map((_, i) => ({ left: i < 3, x: 0, y: 0, em: 1, rise: -1, ink: 0, glow: 0, fly: 0 }));
+
+  function moveCamera(dt, time) {
+    const side = active < 0 ? 0 : active < 3 ? -1 : 1;
+    const open = openIdx >= 0;
+    glide(lens, 0, open && !tall ? -0.36 * side : 0, 4.5, dt);
+    glide(lens, 1, !tall ? 0 : open ? 0.5 : 0.36 + 0.5 * shore, 4.5, dt);
+    glide(mist, 0, open ? 0.02 : shore, 4.5, dt);
+    glide(mist, 1, open ? 0.36 : shore + 0.4, 4.5, dt);
+    mist[2] = tall ? 1 : 0;
+
+    glide(lean, 0, calm ? 0 : pointer ? 2 * pointer.x / W - 1 : 0.35 * Math.sin(time * 0.31), 3, dt);
+    glide(lean, 1, calm ? 0 : pointer ? 2 * pointer.y / H - 1 : 0.25 * Math.sin(time * 0.23), 3, dt);
+    glide(cam, "yaw", camGoal.yaw + 0.055 * side, 5.2, dt);
+    glide(cam, "pitch", camGoal.pitch, 5.2, dt);
+    glide(cam, "dist", open && tall ? CAM_PRESETS.bust.dist : camGoal.dist, 5.2, dt);
+    view = viewAt({ ...cam, yaw: cam.yaw + 0.035 * lean[0], pitch: cam.pitch - 0.02 * lean[1] });
   }
-  window.addEventListener("resize", resize);
-  resize();
+
+  function poseWords(dt) {
+    const to = title.getBoundingClientRect();
+    poses.forEach((w, i) => {
+      const on = i === active;
+      glide(w, "rise", openIdx >= 0 ? (on ? 0 : -1) : on ? 1 : active >= 0 ? -0.5 : 0, 8, dt);
+      glide(w, "ink", on || active < 0 ? 1 : 0, 7, dt);
+      glide(w, "glow", on ? 1 : 0, 6, dt);
+      glide(w, "fly", i === openIdx ? 1 : 0, 7, dt);
+      const f = w.fly * w.fly * (3 - 2 * w.fly);
+      const from = labels[i].getBoundingClientRect();
+      const x = w.left ? from.left : from.right - words.widths[i] * labelEm;
+      const y = from.top + from.height / 2;
+      w.x = x + (to.left - x) * f;
+      w.y = y + (to.top + to.height / 2 - y) * f;
+      w.em = labelEm + (titleEm - labelEm) * f;
+    });
+  }
+
+  function aim(time) {
+    if (active >= 0) {
+      const w = poses[active];
+      lookThrough(w.x + words.widths[active] * w.em / 2, w.y, 0.66);
+    } else if (pointer) {
+      lookThrough(pointer.x, pointer.y, 0.45);
+    } else {
+      const yaw = view.yaw + 0.09 * Math.sin(time * 0.42);
+      ex.engine_set_look(eng, 2 * Math.sin(yaw), 1.6 + 0.04 * Math.sin(time * 0.65), 2 * Math.cos(yaw));
+    }
+  }
 
   let prev = performance.now();
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) prev = performance.now();
   });
 
-  // Deterministic pre-warm when capturing verification screenshots via ?hover=...
-  if (initialHover >= 0 && initialHover < 6) {
-    applyHover(initialHover);
-    for (let i = 0; i < 65; i++) ex.engine_step(eng, 1 / 60);
-  } else if (shotMode) {
-    for (let i = 0; i < 12; i++) ex.engine_step(eng, 1 / 60);
-  }
+  // ?hover=... starts on that item, already turned to it
+  if (initialHover >= 0 && initialHover < 6) applyHover(initialHover);
 
   function frame(now) {
-    const dt = Math.min((now - prev) * 0.001, 0.05);
+    const dt = clamp((now - prev) * 0.001, 0, 0.05); // a frame can carry a time before the start
     prev = now;
+    const time = shotMode ? 0 : now * 0.001;
 
-    if (!shotMode) {
-      ex.engine_step(eng, dt);
-    }
+    moveCamera(dt, time);
+    poseWords(dt);
+    aim(time);
+    // A still for the screenshot tool settles first.
+    for (let i = shotMode ? 90 : 1; i > 0; i--) ex.engine_step(eng, shotMode ? 1 / 60 : dt);
 
-    // Subtle responsive camera drift toward hovered side so composition breathes
-    const hoverYawShift = hoveredIdx >= 0 ? (hoveredIdx < 3 ? -0.055 : 0.055) : 0;
-    const ease = 1 - Math.exp(-dt * 5.2);
-    cam.yaw += (camGoal.yaw + hoverYawShift - cam.yaw) * (shotMode ? 1 : ease);
-    cam.pitch += (camGoal.pitch - cam.pitch) * (shotMode ? 1 : ease);
-    cam.dist += (camGoal.dist - cam.dist) * (shotMode ? 1 : ease);
-    cam.targetY += (camGoal.targetY - cam.targetY) * (shotMode ? 1 : ease);
-    cam.fov += (camGoal.fov - cam.fov) * (shotMode ? 1 : ease);
-
-    const eye = [
-      Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist,
-      cam.targetY + Math.sin(cam.pitch) * cam.dist,
-      Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist,
-    ];
-    const target = [0, cam.targetY, 0];
-
-    renderer.render(bones(), hud(), eye, target, cam.fov);
+    // The words run back to a point behind the figure, seen from where the viewer leans.
+    const from = [W / 2 * (1 + lens[0] + 0.3 * lean[0]), H / 2 * (1 - lens[1] + 0.3 * lean[1]), H / 2 / Math.tan(view.fov * Math.PI / 360)];
+    renderer.render(bones(), hud(), view, () => words.ready && words.draw([W, H], from, poses));
 
     if (shotMode) {
       if (params.get("upload")) {

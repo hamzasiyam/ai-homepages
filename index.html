@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SERAPH-01 — Kinematic Study</title>
+  <link rel="preload" href="./fonts/jost.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -38,14 +39,13 @@
   <!-- Empty unless the scene cannot run -->
   <p id="page-error" class="page-error" role="alert"></p>
 
-  <!-- Minimal hairline specification drawer on click -->
-  <aside id="spec-drawer" class="spec-drawer" aria-hidden="true">
-    <button type="button" id="spec-close" class="spec-close" aria-label="Close panel">CLOSE</button>
-    <div id="spec-index" class="spec-index">01</div>
-    <h2 id="spec-title" class="spec-title">Architecture</h2>
+  <!-- The text of an item, on the wall beside the robot. The clicked word flies in as its title. -->
+  <section id="spec" class="spec" aria-labelledby="spec-title" inert>
+    <h2 class="spec-title"><span id="spec-title">Architecture</span></h2>
     <p id="spec-body" class="spec-body"></p>
     <dl id="spec-metrics" class="spec-metrics"></dl>
-  </aside>
+    <button type="button" id="spec-close" class="spec-close">Close</button>
+  </section>
 
   <script type="module" src="./main.js"></script>
 </body>
