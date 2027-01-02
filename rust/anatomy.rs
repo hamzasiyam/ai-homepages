@@ -1,7 +1,7 @@
-//! Procedural humanoid mesh builder: full, rounded white shells and steel shoulders over a black
-//! frame. Every plate is built in its own bone-local frame (origin = joint pivot) and ends in a
-//! rolled or cut edge over a dark core, so the panel gaps are real geometry. Only the neck and waist
-//! sleeves flex: they blend along a chain of bones (`B_NECK_SKIN`, `B_WAIST_SKIN`).
+//! Procedural humanoid mesh builder: full, rounded white shells over a black frame. Every plate is
+//! built in its own bone-local frame (origin = joint pivot) and ends in a rolled or cut edge over a
+//! dark core, so the panel gaps are real geometry. Only the neck and waist sleeves flex: they blend
+//! along a chain of bones (`B_NECK_SKIN`, `B_WAIST_SKIN`).
 
 use crate::math::{clamp, gauss, smoothstep, Mat4, Vec3};
 use crate::mesh::*;
@@ -724,18 +724,18 @@ impl Cap {
         })
     }
 
-    /// White lacquer with rolled edges.
-    fn white(&self, m: &mut Mesh, side: f32, bone: u32) {
+    /// With rolled edges.
+    fn plain(&self, m: &mut Mesh, side: f32, bone: u32) {
         let (hole, hem) = self.shell(m, side, bone, MAT_PORCELAIN);
         m.add_rim(&hole, bone, MAT_PORCELAIN, 0.0020, 0.013);
         m.add_rim(&hem, bone, MAT_PORCELAIN, ROLL, SKIRT);
     }
 
-    /// Brushed steel with a polished bevel around the opening and a polished band along the hem.
-    fn steel(&self, m: &mut Mesh, side: f32, bone: u32) {
+    /// With four engraved lines, a steel bevel around the opening and a steel band along the hem.
+    fn engraved(&self, m: &mut Mesh, side: f32, bone: u32) {
         let first = m.vertex_count() as usize;
-        let (hole, hem) = self.shell(m, side, bone, MAT_BRUSHED);
-        // The brush and the engraving follow uv.y: the metres from the opening, down each column of the grid.
+        let (hole, hem) = self.shell(m, side, bone, MAT_CAP);
+        // The lines follow uv.y: the metres from the opening, down each column of the grid.
         let g = &mut m.verts[first * STRIDE_F32..];
         for k in 0..g.len() / STRIDE_F32 {
             let at = |k: usize| Vec3::new(g[k * STRIDE_F32], g[k * STRIDE_F32 + 1], g[k * STRIDE_F32 + 2]);
@@ -798,7 +798,7 @@ fn build_arms(m: &mut Mesh) {
         m.add_ellipsoid(Vec3::ZERO, Vec3::new(0.0660, 0.0665, 0.0645), 48, 28, MAT_GLOSS_BLACK, 0.85, b_up, 0.0);
 
         // Upper arm.
-        SHOULDER.steel(m, side, b_up);
+        SHOULDER.engraved(m, side, b_up);
         let elbow = -UPPER_ARM_LEN;
         UPPER.plate(m, b_up, (80, 12), |_| -0.1294, |a| elbow + hinge_hem(UPPER.at(a, elbow + 0.040, 0.0), ELBOW_R, 0.030));
         UPPER.core(m, b_up, |_| -0.080, |a| elbow + hinge_hem(UPPER.at(a, elbow + 0.040, 0.0), FORK_R, 0.021));
@@ -932,7 +932,7 @@ fn build_legs(m: &mut Mesh) {
     ] {
         // Hip ball and thigh.
         m.add_ellipsoid(Vec3::new(0.0, -0.036, 0.0), Vec3::new(0.0815, 0.0750, 0.0830), 40, 24, MAT_GLOSS_BLACK, 0.70, b_th, 0.0);
-        HIP.white(m, side, b_th);
+        HIP.plain(m, side, b_th);
         let knee = -THIGH_LEN;
         THIGH.plate(m, b_th, (96, 18), |_| -0.1344, |a| knee + hinge_hem(THIGH.at(a, knee + 0.050, 0.0), KNEE_R, 0.044));
         THIGH.core(m, b_th, |_| -0.080, |a| knee + hinge_hem(THIGH.at(a, knee + 0.050, 0.0), FORK_R, 0.033));
@@ -1089,7 +1089,7 @@ mod tests {
             .map(|v| (v[10] as u32, v[8], Vec3::new(v[0], v[1], v[2])))
             .filter(|&(b, mat, _)| match part_of(b) {
                 B_HEAD | B_FOREARM_L | B_FOREARM_R | B_HAND_L | B_HAND_R => true,
-                B_UPPER_ARM_L | B_UPPER_ARM_R => [MAT_PORCELAIN, MAT_STEEL, MAT_BRUSHED].contains(&mat),
+                B_UPPER_ARM_L | B_UPPER_ARM_R => [MAT_PORCELAIN, MAT_STEEL, MAT_CAP].contains(&mat),
                 _ => false,
             })
             .map(|(b, _, p)| (b, p))
@@ -1122,22 +1122,22 @@ mod tests {
         }
     }
 
-    /// The grooves in the shoulder caps follow the way from the opening for the arm joint.
+    /// The lines in the shoulder caps follow the way from the opening for the arm joint.
     #[test]
     fn the_shoulder_caps_know_the_way_from_their_opening() {
         let m = build_humanoid_mesh(&Rig::new().bones);
-        let steel: Vec<&[f32]> = m.verts.chunks_exact(STRIDE_F32).filter(|v| v[8] == MAT_BRUSHED).collect();
+        let caps: Vec<&[f32]> = m.verts.chunks_exact(STRIDE_F32).filter(|v| v[8] == MAT_CAP).collect();
         const ROW: usize = Cap::COLS + 1;
-        assert_eq!(steel.len(), 2 * 33 * ROW, "one cap on each side");
+        assert_eq!(caps.len(), 2 * 33 * ROW, "one cap on each side");
         let way = |a: &[f32], b: &[f32]| Vec3::new(a[0] - b[0], a[1] - b[1], a[2] - b[2]).len();
-        for cap in steel.chunks_exact(33 * ROW) {
+        for cap in caps.chunks_exact(33 * ROW) {
             assert!(cap[..ROW].iter().all(|v| v[7] == 0.0), "the way starts past the opening");
             for (k, v) in cap.iter().enumerate().skip(ROW) {
                 let up = cap[k - ROW];
                 assert!((v[7] - up[7] - way(v, up)).abs() < 1e-5, "vertex {k}: {} m after {} m", v[7], up[7]);
-                // Around the opening, where the grooves run, the way changes slowly.
+                // Around the opening, where the lines run, the way changes slowly.
                 let side = cap[k - 1];
-                assert!(k % ROW == 0 || v[7] > 0.036 || (v[7] - side[7]).abs() < 0.5 * way(v, side) + 1e-5, "vertex {k} tears a groove");
+                assert!(k % ROW == 0 || v[7] > 0.036 || (v[7] - side[7]).abs() < 0.5 * way(v, side) + 1e-5, "vertex {k} tears a line");
             }
         }
     }

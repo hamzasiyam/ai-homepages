@@ -17,7 +17,7 @@ pub const STRIDE_F32: usize = 12;
 /// Material identifiers decoded directly in the WebGL2 PBR fragment shader.
 pub const MAT_PORCELAIN: f32 = 0.0; // Glossy white shell plates
 pub const MAT_STEEL: f32 = 1.0; // Polished steel of the shoulder joints and trims
-pub const MAT_BRUSHED: f32 = 2.0; // Brushed steel shoulder caps; the shader engraves them along uv.y
+pub const MAT_CAP: f32 = 2.0; // White shoulder caps; the shader engraves four lines along uv.y
 pub const MAT_FABRIC: f32 = 3.0; // Matte black sleeve of the neck, waist, and ankles
 pub const MAT_VISOR: f32 = 4.0; // Black glass face; the shader draws the lines of light in its edge
 pub const MAT_GLOSS_BLACK: f32 = 5.0; // Polished black joints, hips, and hands

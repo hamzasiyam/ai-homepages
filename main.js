@@ -1,6 +1,10 @@
 import { BONE_COUNT, HumanoidRenderer } from "./renderer.js";
 import { Words } from "./words.js";
 
+// Visitors see the bust view only. Set this to false to bring back the zoom (wheel or pinch) and the keys
+// 1, 2 and 3 for the full, bust and profile views.
+const BUST_ONLY = true;
+
 const SPECS = [
   {
     title: "Architecture",
@@ -44,7 +48,7 @@ const SPECS = [
   },
   {
     title: "Material",
-    body: "White lacquer, black glass, and brushed steel all mirror one hall of arched windows and ceiling lamps, each as sharply as its own skin allows. Matte black sleeves absorb the light between them.",
+    body: "White lacquer, black glass, and polished steel all mirror one hall of arched windows and ceiling lamps, each as sharply as its own skin allows. Matte black sleeves absorb the light between them.",
     metrics: [
       ["Shadow Map", "1024 px Soft PCF"],
       ["Reflection", "512 px Baked Cube Map"],
@@ -59,7 +63,7 @@ const SPECS = [
       ["Palette", "Monochrome Lab"],
       ["Navigation", "3 Left / 3 Right"],
       ["Post-Processing", "Soft Bloom + Film Grain"],
-      ["Frame Control", "Orbit & Zoom"],
+      ["Frame Control", BUST_ONLY ? "Orbit" : "Orbit & Zoom"],
     ],
   },
 ];
@@ -73,11 +77,12 @@ const CAM_PRESETS = {
 
 const params = new URLSearchParams(window.location.search);
 const shotMode = params.get("shot");
+const anyView = !BUST_ONLY || shotMode; // the screenshot tool still takes every view
 const initialHover = params.has("hover") ? parseInt(params.get("hover"), 10) : -1;
 const initialYaw = params.has("yaw") ? parseFloat(params.get("yaw")) : null;
 const initialPitch = params.has("pitch") ? parseFloat(params.get("pitch")) : null;
-const initialDist = params.has("dist") ? parseFloat(params.get("dist")) : null;
-const initialTargetY = params.has("ty") ? parseFloat(params.get("ty")) : null;
+const initialDist = anyView && params.has("dist") ? parseFloat(params.get("dist")) : null;
+const initialTargetY = anyView && params.has("ty") ? parseFloat(params.get("ty")) : null;
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
@@ -151,7 +156,7 @@ async function boot() {
   resize();
 
   // ---- Camera: an orbit around the figure, damped
-  const p0 = CAM_PRESETS[params.get("cam")] || CAM_PRESETS.bust;
+  const p0 = CAM_PRESETS[anyView && params.get("cam")] || CAM_PRESETS.bust;
   const cam = { yaw: initialYaw ?? p0.yaw, pitch: initialPitch ?? p0.pitch, dist: initialDist ?? p0.dist };
   let camGoal = { ...cam };
   const lens = [0, 0];       // where the figure stands on the page, from the middle, in half pages
@@ -246,10 +251,10 @@ async function boot() {
     btn.addEventListener("click", (e) => openSpec(i, e.detail === 0));
   });
 
-  // ---- Pointer: drag to orbit, scroll or pinch to zoom
+  // ---- Pointer: drag to orbit, scroll or pinch to zoom (see BUST_ONLY)
   const held = new Map();    // the mouse button or the fingers on the scene: where each one is
   let moved = 0;             // px, since the first one went down
-  const zoom = (dist) => { camGoal.dist = clamp(dist, 0.42, 4.8); };
+  const zoom = (dist) => { if (anyView) camGoal.dist = clamp(dist, 0.42, 4.8); };
   const span = () => { const [a, b] = held.values(); return Math.hypot(a.x - b.x, a.y - b.y); };
 
   canvas.addEventListener("pointerdown", (e) => {
@@ -287,7 +292,7 @@ async function boot() {
   window.addEventListener("keydown", (e) => {
     const preset = { 1: "full", 2: "bust", 3: "profile" }[e.key];
     if (e.key === "Escape") closeSpec();
-    else if (preset) camGoal = { ...CAM_PRESETS[preset] };
+    else if (preset && anyView) camGoal = { ...CAM_PRESETS[preset] };
   });
 
   // ---- Motion: everything glides to its goal, and the camera starts there

@@ -343,43 +343,11 @@ vec3 steelAt(vec3 r, float level) {
   return vec3(h.x + h.z + 0.45 * smoothstep(-0.3, 1.0, dot(vec3(r.x, r.y * uMirror, r.z), vec3(0.24, 0.46, 0.855))), h.y, 0.0);
 }
 
-float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-
-// Share of a pixel, px wide at x, that lies between a and b
-float within(float x, float a, float b, float px) {
-  return clamp((min(x + 0.5 * px, b) - max(x - 0.5 * px, a)) / px, 0.0, 1.0);
-}
-
-// Brushed steel shoulder cap. The brush went around the opening for the arm joint, so its strokes draw the hall
-// out away from it. vUv.y is the way from that opening in metres, and up the direction in which it grows.
-vec3 brushed(vec3 N, vec3 V, vec3 up, float level, float px) {
-  // Strokes of three widths. Those finer than a pixel fade out.
-  float grain = 0.0;
-  for (int i = 0; i < 3; i++) {
-    float n = float(8 << i), w = 0.0016 / float(1 << i);
-    vec2 p = vec2(vUv.x * n, vUv.y / w), c = floor(p), f = p - c;
-    f = f * f * (3.0 - 2.0 * f);
-    vec2 x = mod(vec2(c.x, c.x + 1.0), n);
-    float a = mix(hash2(vec2(x.x, c.y)), hash2(vec2(x.y, c.y)), f.x), b = mix(hash2(vec2(x.x, c.y + 1.0)), hash2(vec2(x.y, c.y + 1.0)), f.x);
-    grain += (mix(a, b, f.y) * 1.1 - 0.55) * (1.0 - smoothstep(0.3, 0.8, px / w));
-  }
-  vec3 sum = vec3(0.0);
-  float total = 0.0;
-  for (int i = 0; i < 9; i++) {
-    float s = (float(i) - 4.0) / 4.0, g = exp(-1.6 * s * s);
-    sum += g * steelAt(reflect(-V, normalize(N + (0.42 * s + 0.10 * grain) * up)), max(level, 4.8));
-    total += g;
-  }
-  sum *= (1.0 + 0.12 * grain) / total;
-  // Four grooves around the opening, 0.9 mm wide, with polished flanks. They run together under the arm and fan
-  // out over the shoulder, like the lines of light in the visor.
+// Way to the nearest of four lines around the opening of a shoulder cap. They run together under the arm and fan out
+// over the shoulder, like the lines of light in the visor. vUv.y is the way from that opening in metres.
+float capLine() {
   float gap = mix(0.0030, 0.0085, 0.5 + 0.5 * cos(2.0 * PI * vUv.x)), x = vUv.y - 0.0085;
-  x -= gap * clamp(round(x / gap), 0.0, 3.0);
-  for (float k = -1.0; k < 2.0; k += 2.0) {
-    vec3 flank = 0.8 * steelAt(reflect(-V, normalize(N - 0.9 * k * up)), 3.0);
-    sum = decode(mix(encode(sum), encode(flank), within(k * x, 0.0, 0.00045, px)));
-  }
-  return sum;
+  return x - gap * clamp(round(x / gap), 0.0, 3.0);
 }
 
 void main() {
@@ -444,7 +412,7 @@ void main() {
   vec3 dpdy = dFdy(vWorldPos);
   float inPx = length(vec2(dFdx(vUv.y), dFdy(vUv.y))) + 1e-6;
   float seamPxAA = max(length(fwidth(vLocalPos)), 0.00018);
-  float panel = evalPanels(vLocalPos, vBone, seamPxAA);
+  float panel = mat == 2 ? panelLine(capLine(), 0.0005, inPx) : evalPanels(vLocalPos, vBone, seamPxAA);
   float seamAA = max(fwidth(vSeam), 0.02);
   float seamMask = clamp(max(smoothstep(0.32 - seamAA * 0.5, 0.78 + seamAA * 0.5, vSeam), panel), 0.0, 1.0);
 
@@ -458,7 +426,6 @@ void main() {
   }
   vec3 r1 = cross(dpdy, N), r2 = cross(N, dpdx);
   float det = dot(dpdx, r1);
-  vec3 up = normalize(sign(det) * (dFdx(vUv.y) * r1 + dFdy(vUv.y) * r2) + 1e-9 * N); // where vUv.y grows
   if (abs(det) > 1e-12 && (mat == 0 || mat == 3)) {
     vec3 grad = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2) / abs(det);
     N = normalize(N - clamp(grad, vec3(-0.5), vec3(0.5)));
@@ -466,7 +433,7 @@ void main() {
     R = reflect(-V, N);
   }
 
-  if (mat == 0) {
+  if (mat == 0 || mat == 2) {
     // White lacquer
     matt = mix(0.74, 0.05, seamMask * 0.90);
     rough = mix(0.11, 0.6, seamMask);
@@ -475,10 +442,6 @@ void main() {
     // Polished steel
     F0 = 0.76;
     rough = 0.14;
-  } else if (mat == 2) {
-    // Brushed steel
-    F0 = 0.68;
-    rough = 0.30;
   } else if (mat == 3) {
     // Knitted black sleeve
     matt = 0.011 + 0.002 * ribs;
@@ -508,7 +471,6 @@ void main() {
   float level = clamp(log2(437.0 * sqrt(pow(rough, 4.0) + turn)), 0.0, 7.0); // 437 texels of level 0 to a radian
   vec3 soft = hallAt(N, 7.0), sharp = hallAt(R, level), satin = hallAt(R, 5.2);
   if (mat == 1) sharp = steelAt(R, level);
-  if (mat == 2) sharp = brushed(N, V, up, level, inPx);
 
   const vec3 KEY = vec3(${KEY});
   float shadow = shadowOnFigure(vLightPos.xyz * 0.5 + 0.5, max(dot(vec3(N.x, N.y * uMirror, N.z), KEY), 0.0));
@@ -524,7 +486,7 @@ void main() {
   // The lamps mirror in the black parts only: on white they would read as spots. The light slot, low on the wall,
   // stays out of the glass: there it would read as one more line.
   float high = smoothstep(-0.1, 0.1, R.y * uMirror - 1.6 * abs(R.x));
-  sharp.x += sharp.z * (mat == 0 ? 1.0 - high : mat == 4 ? high : 1.0);
+  sharp.x += sharp.z * (mat == 0 || mat == 2 ? 1.0 - high : mat == 4 ? high : 1.0);
 
   float c = matt * (1.0 - F) * (soft.x * ao * ao + soft.y * shadow)
           + F * (sharp.x + sharp.y * shadow) * open

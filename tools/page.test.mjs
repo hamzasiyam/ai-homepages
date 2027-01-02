@@ -104,9 +104,13 @@ class Element {
   }
 }
 
+// main.js with the switch BUST_ONLY set to one side. It runs from a data URL, which needs whole addresses.
+const switched = (bustOnly) => "data:text/javascript," + encodeURIComponent(
+  MAIN.replace(/BUST_ONLY = \w+/, `BUST_ONLY = ${bustOnly}`).replaceAll('from "./', `from "${new URL("../", import.meta.url)}`));
+
 // Starts main.js on a page made from index.html, and runs its frames by hand.
 let started = 0;
-async function openPage({ width = 1536, height = 730, search = "", status = 200, gl = fakeGl(), noise, calm = true, font = Promise.resolve() } = {}) {
+async function openPage({ bustOnly, width = 1536, height = 730, search = "", status = 200, gl = fakeGl(), noise, calm = true, font = Promise.resolve() } = {}) {
   const page = { gl, focused: null, posts: [], delays: [], loads: 0, reloads: 0 };
   const byId = {};
   for (const [, id] of HTML.matchAll(/ id="([\w-]+)"/g)) byId[id] = new Element(page);
@@ -155,7 +159,7 @@ async function openPage({ width = 1536, height = 730, search = "", status = 200,
   win.robot = globalThis.fetch(ROBOT);
   page.logged = mock.method(console, "error", () => {}).mock;
 
-  await import(`../main.js?start=${++started}`);
+  await import(bustOnly === undefined ? `../main.js?start=${++started}` : `${switched(bustOnly)}#${++started}`);
   while (!next && !byId["page-error"].textContent) await new Promise(setImmediate);
   return Object.assign(page, {
     byId, labels, words, rails, body, win, root, doc,
@@ -580,8 +584,28 @@ describe("menu", () => {
 describe("camera", () => {
   const distance = ([x, , z]) => Math.hypot(x, z) / Math.cos(0.03); // the bust view looks down a little
 
+  it("shows nothing but the bust when BUST_ONLY is set, whatever the wheel, two fingers, a key or the address ask for", async () => {
+    const page = await openPage({ bustOnly: true, search: "?cam=full&dist=3&ty=0.5" });
+    const { scene } = page.byId;
+    const acts = [
+      () => {},
+      () => scene.fire("wheel", { deltaY: 5000 }),
+      () => scene.fire("wheel", { ctrlKey: true, deltaY: -10 }),
+      () => {
+        for (const [pointerId, clientX] of [[1, 600], [2, 700]]) scene.fire("pointerdown", { pointerId, clientX, clientY: 300 });
+        page.win.fire("pointermove", { pointerId: 2, clientX: 650, clientY: 300 });
+      },
+      ...["1", "2", "3"].map((key) => () => page.win.fire("keydown", { key })),
+    ];
+    for (const act of acts) {
+      act();
+      page.run(240);
+      near(page.eye(), [Math.sin(0.42) * Math.cos(0.03) * 1.1, 1.47 + Math.sin(0.03) * 1.1, Math.cos(0.42) * Math.cos(0.03) * 1.1]);
+    }
+  });
+
   it("keeps the wheel between the face and the whole figure", async () => {
-    const page = await openPage();
+    const page = await openPage({ bustOnly: false });
     const zoom = (deltaY) => { for (let i = 0; i < 9; i++) page.byId.scene.fire("wheel", { deltaY }); page.run(240); return distance(page.eye()); };
     near(zoom(5000), 4.8, 0.01);
     near(zoom(-5000), 0.42, 0.01);
@@ -600,7 +624,7 @@ describe("camera", () => {
   });
 
   it("zooms with two fingers without turning, and orbits on with the one that stays", async () => {
-    const page = await openPage();
+    const page = await openPage({ bustOnly: false });
     const finger = (pointerId) => (type, clientX) => (type === "down" ? page.byId.scene : page.win).fire(`pointer${type}`, { pointerId, clientX, clientY: 300, isPrimary: pointerId === 1 });
     const [one, two, three] = [1, 2, 3].map(finger);
     const at = () => { page.run(240); const eye = page.eye(); return [Math.atan2(eye[0], eye[2]), distance(eye)]; };
@@ -637,7 +661,7 @@ describe("camera", () => {
   });
 
   it("stays whole when two fingers meet in one place", async () => {
-    const page = await openPage();
+    const page = await openPage({ bustOnly: false });
     for (const [pointerId, clientX] of [[1, 600], [2, 600]]) page.byId.scene.fire("pointerdown", { pointerId, clientX, clientY: 300 });
     page.win.fire("pointermove", { pointerId: 2, clientX: 610, clientY: 300 });
     page.win.fire("pointermove", { pointerId: 2, clientX: 600, clientY: 300 });
@@ -646,7 +670,7 @@ describe("camera", () => {
   });
 
   it("follows a pinch on a touchpad, which comes as a wheel with Ctrl", async () => {
-    const page = await openPage();
+    const page = await openPage({ bustOnly: false });
     for (let i = 0; i < 10; i++) page.byId.scene.fire("wheel", { ctrlKey: true, deltaY: -10 * Math.LN2 });
     page.run(240);
     near(distance(page.eye()), 0.55, 0.01);
@@ -656,7 +680,7 @@ describe("camera", () => {
   });
 
   it("goes to the full, bust and profile views on 1, 2 and 3", async () => {
-    const page = await openPage();
+    const page = await openPage({ bustOnly: false });
     for (const [key, dist] of [["1", 3.12], ["3", 0.66], ["2", 1.1], ["x", 1.1]]) {
       page.win.fire("keydown", { key });
       page.run(300);
