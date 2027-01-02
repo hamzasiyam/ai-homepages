@@ -63,12 +63,12 @@ pub extern "C" fn engine_set_look(ptr: *mut Engine, x: f32, y: f32, z: f32) {
     eng.rig.set_look(math::Vec3::new(x, y, z));
 }
 
-/// Sends a hand to a plate of the menu, or lets go of it, see `Rig::set_grip`.
+/// Sends a hand to a plate of the menu and back. `task`: 0 = leave, 1 = come, 2 = take, see `Rig::set_grip`.
 #[no_mangle]
-pub extern "C" fn engine_set_grip(ptr: *mut Engine, hand: u32, on: u32, x: f32, y: f32, z: f32, yaw: f32, height: f32) {
+pub extern "C" fn engine_set_grip(ptr: *mut Engine, hand: u32, task: u32, x: f32, y: f32, z: f32, yaw: f32, height: f32) {
     if ptr.is_null() || hand > 1 { return; }
     let eng = unsafe { &mut *ptr };
-    eng.rig.set_grip(hand as usize, on != 0, math::Vec3::new(x, y, z), yaw, height);
+    eng.rig.set_grip(hand as usize, task, math::Vec3::new(x, y, z), yaw, height);
 }
 
 /// Five numbers for each hand, see `Rig::grip`.
@@ -205,19 +205,20 @@ mod tests {
             if v.len() < 1e-9 { v } else { v.scale(v.len().min(1.0).asin().to_degrees() / v.len()) }
         };
         for hand in 0..2 {
-            let side = hand as f32 * 2.0 - 1.0;
+            let side = 1.0 - hand as f32 * 2.0;
             for (right, up) in rig::TEST_PLATES {
                 for called_back in [6, 14, 20, 28, 36, 50, 200] {
-                    let (wall, held) = (rig::test_place(0.42, side * right, up, 0.25), rig::test_place(0.42, side * 0.22, -0.07, 0.28));
+                    let yaw = -side * 0.10;
+                    let (wall, held) = (rig::test_place(yaw, side * right, up, 0.25), rig::test_place(yaw, side * 0.21, -0.12, 0.30));
                     let mut rig = Rig::new();
-                    rig.set_hover(hand as i32 * 3 + 1);
+                    rig.set_hover(4 - hand as i32 * 3);
                     rig.set_look(wall);
                     for _ in 0..120 { rig.step(1.0 / 60.0); }
                     let (mut before, mut pace) = (rig.bones, [math::Vec3::ZERO; anatomy::MAX_BONES]);
                     for frame in 0..called_back + 150 {
                         let on = frame < called_back;
                         let carry = on && rig.grip(hand)[4] > 0.95;
-                        rig.set_grip(hand, on, if carry { held } else { wall }, 0.42 + side * if carry { 0.27 } else { -0.6 }, 0.034);
+                        rig.set_grip(hand, if on { rig::TAKE } else { rig::LEAVE }, if carry { held } else { wall }, yaw - side * if carry { 0.25 } else { 0.6 }, 0.034);
                         rig.step(1.0 / 60.0);
                         for (i, (a, b)) in before.iter().zip(&rig.bones).enumerate() {
                             let now = turn(a, b);

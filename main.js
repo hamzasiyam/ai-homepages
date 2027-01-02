@@ -78,8 +78,11 @@ const CAM_PRESETS = {
 // The plates of the menu hang this far in front of the robot, in m: its hands reach them there.
 const WALL = 0.286;
 // Where a hand holds a plate while its text is open: outward, up and toward the viewer from the middle of the bust, in
-// m, and its turn. On a tall page the text needs that place, and the hand waits in the mist.
-const HOLD = [0.22, -0.08, 0.28], HOLD_TURN = 0.25, HOLD_IN_MIST = [0.12, -0.36, 0.13];
+// m, and its turn. On a tall page the text needs that place, and the hand sinks into the mist with the plate.
+const HOLD = [0.21, -0.12, 0.30], HOLD_TURN = -0.25, HOLD_IN_MIST = [0, -0.5, 0.2];
+// The robot takes a plate with the hand of the other side, and its arm has room in front of the chest only when the
+// viewer stands so far to that other side (rad), give or take.
+const FACING = 0.30, FACING_ROOM = 0.20;
 
 const params = new URLSearchParams(window.location.search);
 const shotMode = params.get("shot");
@@ -167,7 +170,7 @@ async function boot() {
   const cam = { yaw: initialYaw ?? p0.yaw, pitch: initialPitch ?? p0.pitch, dist: initialDist ?? p0.dist };
   let camGoal = { ...cam };
   const lens = [0, 0];       // where the figure stands on the page, from the middle, in half pages
-  const mist = [0, 0, 0];    // see render() in renderer.js
+  const mist = [0, 0, 0, 0]; // see render() in renderer.js
   const lean = [0, 0];       // the viewer leans toward the pointer, -1..1
   let view = null;
 
@@ -183,9 +186,9 @@ async function boot() {
     return { yaw, pitch, dist: d, back, target: [0, y, 0], eye: [back[0] * d, y + back[1] * d, back[2] * d], fov: 30 + 5 * far, lens, mist };
   }
 
-  // The place in the room this far to the right, up, and toward the viewer from the middle of the view.
-  function place(right, up, near) {
-    const { yaw, pitch, back, target } = view, sp = Math.sin(pitch);
+  // The place in the room this far to the right, up, and toward the viewer from the middle of a view.
+  function place(right, up, near, { yaw, pitch, back, target } = view) {
+    const sp = Math.sin(pitch);
     return [
       back[0] * near + Math.cos(yaw) * right - Math.sin(yaw) * sp * up,
       target[1] + back[1] * near + Math.cos(pitch) * up,
@@ -198,9 +201,9 @@ async function boot() {
   const scaleAt = (k) => 2 * Math.tan(view.fov * Math.PI / 360) * view.dist * k / H;
 
   // The place behind a spot on the page, at a share k of the way to the figure, and back: [x, y, k].
-  function behind(x, y, k) {
-    const m = scaleAt(k);
-    return place((x - W / 2 * (1 + lens[0])) * m, (H / 2 * (1 - lens[1]) - y) * m, view.dist * (1 - k));
+  function behind(x, y, k, from = view) {
+    const m = scaleAt(k), [right, up] = from.lens;
+    return place((x - W / 2 * (1 + right)) * m, (H / 2 * (1 - up) - y) * m, view.dist * (1 - k), from);
   }
 
   function onPage([x, y, z]) {
@@ -296,6 +299,7 @@ async function boot() {
     const dx = at.x - was.x, dy = at.y - was.y;
     moved += Math.abs(dx) + Math.abs(dy);
     camGoal.yaw -= dx * 0.0075;
+    turned = false; // the visitor chose this view: it stays
     camGoal.pitch = clamp(camGoal.pitch + dy * 0.0055, -0.22, 0.68);
   });
 
@@ -322,27 +326,61 @@ async function boot() {
   const glide = (list, key, goal, rate, dt) => {
     list[key] += (goal - list[key]) * (shotMode || !view ? 1 : 1 - Math.exp(-dt * rate));
   };
+  // Starts gently too: a critically damped spring like the ones that move the hands
+  const swing = (list, key, goal, dt) => {
+    const speed = list.speed ??= [0, 0], off = list[key] - goal, push = speed[key] + 12 * off;
+    const left = shotMode || !view ? 0 : Math.exp(-12 * dt);
+    list[key] = goal + (off + push * dt) * left;
+    speed[key] = (speed[key] - 12 * push * dt) * left;
+  };
   const pose = (i) => ({ text: i, left: i < 3, x: 0, y: 0, em: 1, far: 1, half: [0, 0], turn: 0, rise: -1, glass: 0, fly: 0, held: 0 });
   const plates = labels.map((_, i) => pose(i));
   const head = { ...pose(0), fly: 1, way: 0 }; // the letters that fly from the plate to the head of the text
 
-  function moveCamera(dt, time) {
-    const side = active < 0 ? 0 : active < 3 ? -1 : 1;
-    const open = openIdx >= 0, up = taken(), busy = open || hands.some((h) => h.holds);
-    if (busy) { // the hands reach the plates from the front only
-      const turn = camGoal.yaw - CAM_PRESETS.bust.yaw, over = turn - 2 * Math.PI * Math.round(turn / (2 * Math.PI));
-      camGoal.yaw += clamp(over, -0.25, 0.25) - over;
+  // How far a view has to turn back (rad) until a hand reaches the plates on this side. From behind it goes around the
+  // way that the head looks already, over the shoulder.
+  function astray(yaw, side) {
+    const to = yaw + FACING * side, turn = to - 2 * Math.PI * Math.round((to + 0.25 * side) / (2 * Math.PI));
+    return turn - clamp(turn, -FACING_ROOM, FACING_ROOM);
+  }
+
+  let spin = 0;              // rad/s: the view turns by itself to let the robot take a plate, and back afterwards
+  let most = Infinity;       // rad: no drag turns it away again meanwhile
+  let turned = false;
+
+  function turnToPlate(side, busy, dt) {
+    let over = 0;
+    if (busy) {
+      const was = astray(camGoal.yaw, side);
+      over = clamp(was, -most, most);
+      camGoal.yaw += over - was;
       camGoal.pitch = clamp(camGoal.pitch, -0.1, 0.3);
+      turned = true;
+    } else if (turned && active < 0) {
+      const away = camGoal.yaw - CAM_PRESETS.bust.yaw;
+      over = away - 2 * Math.PI * Math.round(away / (2 * Math.PI));
     }
-    glide(lens, 0, up ? beside().lens : 0, open ? 4.5 : 6, dt);
-    glide(lens, 1, !tall ? 0 : up ? 0.5 : 0.36 + 0.5 * shore, 4.5, dt);
-    glide(mist, 0, up ? 0.02 : shore, 4.5, dt);
-    glide(mist, 1, up ? 0.36 : shore + 0.4, 4.5, dt);
+    most = busy ? Math.abs(over) : Infinity;
+    // Starts and ends gently, and a turn from behind takes its time.
+    spin += (clamp(-4.5 * over, -2.1, 2.1) - spin) * (1 - Math.exp(-18 * dt));
+    camGoal.yaw += spin * dt;
+  }
+
+  const home = () => [0, tall ? 0.36 + 0.5 * shore : 0]; // lens while no text is open
+
+  function moveCamera(dt, time) {
+    const held = hands.find((h) => h.holds)?.item ?? openIdx, busy = held >= 0, at = busy ? held : active;
+    const side = at < 0 ? 0 : at < 3 ? -1 : 1, up = taken();
+    turnToPlate(side, busy, dt);
+    (up ? [beside().lens, tall ? 0.5 : 0] : home()).forEach((goal, i) => swing(lens, i, goal, dt));
+    swing(mist, 0, up ? 0.02 : shore, dt);
+    swing(mist, 1, up ? 0.36 : shore + 0.4, dt);
+    glide(mist, 3, up ? 0.5 : 0.15, up ? 2 : 4.5, dt); // closes over the hand that has the plate
     mist[2] = tall ? 1 : 0;
 
     glide(lean, 0, calm ? 0 : pointer ? 2 * pointer.x / W - 1 : 0.35 * Math.sin(time * 0.31), 3, dt);
     glide(lean, 1, calm ? 0 : pointer ? 2 * pointer.y / H - 1 : 0.25 * Math.sin(time * 0.23), 3, dt);
-    glide(cam, "yaw", camGoal.yaw + 0.055 * side, 5.2, dt);
+    glide(cam, "yaw", camGoal.yaw + (busy ? 0 : 0.055 * side), busy ? 9 : 5.2, dt);
     glide(cam, "pitch", camGoal.pitch, 5.2, dt);
     glide(cam, "dist", busy ? CAM_PRESETS.bust.dist : camGoal.dist, 5.2, dt);
     view = viewAt({ ...cam, yaw: cam.yaw + 0.035 * lean[0], pitch: cam.pitch - 0.02 * lean[1] });
@@ -351,7 +389,7 @@ async function boot() {
   // Each plate on the wall, where its HTML label stands
   function poseWords(dt) {
     plates.forEach((w, i) => {
-      const inHand = hands[+(i > 2)].item === i, on = i === active && openIdx < 0 && !inHand;
+      const inHand = hands[+(i < 3)].item === i, on = i === active && openIdx < 0 && !inHand;
       glide(w, "rise", i === openIdx ? (w.held < 0.5 ? 1 : tall ? -1 : 0) : openIdx >= 0 && !inHand ? -1 : on ? 1 : 0, 8, dt);
       glide(w, "glass", on ? 1 : 0, 9, dt);
       const from = labels[i].getBoundingClientRect();
@@ -364,8 +402,8 @@ async function boot() {
     });
   }
 
-  // ---- Hands: on a click the near one takes the plate between two fingers, holds it beside the text, and hangs
-  // it back in the end
+  // ---- Hands: on a click the one of the other side takes the plate between two fingers, holds it beside the text, and
+  // hangs it back in the end
   const hands = [0, 1].map(() => ({ item: -1, holds: false, goal: [0, 0, 0, 0, 0.03] }));
   const taken = () => openIdx >= 0 && hands.some((h) => h.holds && h.item === openIdx); // the plate of the open text
   const grips = (k) => new Float32Array(memBuf(), ex.engine_grips_ptr(eng) + 20 * k, 5);
@@ -377,7 +415,7 @@ async function boot() {
   }
 
   // For the open text: how far the robot steps aside (lens), and where its hand holds the plate, clear of the text. In a
-  // narrow window the robot steps further, because its arm needs 0.18 m beside the middle of the chest.
+  // narrow window the robot steps further, because the hand needs 0.18 m beside the middle of the chest.
   function beside() {
     const w = plates[openIdx], side = w.left ? -1 : 1, hold = ([right, up, near]) => place(side * right, up, near);
     if (tall) return { lens: 0, at: hold(HOLD_IN_MIST) };
@@ -391,23 +429,26 @@ async function boot() {
 
   function moveHands() {
     hands.forEach((hand, k) => {
-      const closed = grips(k)[4], wanted = openIdx >= 0 && +(openIdx > 2) === k ? openIdx : -1;
+      // It sets out in the last part of the turn. Its goal is where the plate will be when the robot stands still.
+      const closed = grips(k)[4], far = astray(cam.yaw, k ? -1 : 1), front = view.yaw - far;
+      const wanted = openIdx >= 0 && +(openIdx < 3) === k && (hand.holds || Math.abs(far) < 0.6) ? openIdx : -1;
       if (closed < 0.1) hand.item = wanted;
       const i = hand.item, on = i >= 0 && i === wanted;
       hand.holds = closed > 0.95 && (hand.holds || on);
       if (i >= 0) {
-        const w = plates[i], side = k ? 1 : -1, out = hand.holds && on, yaw = view.yaw + (out ? side * HOLD_TURN : w.turn);
-        const at = out ? beside().at : behind(w.x, w.y, wall()).map((v, n) => v + toFingers(w, yaw)[n]);
+        const w = plates[i], side = w.left ? -1 : 1, out = hand.holds && on, yaw = front + (out ? side * HOLD_TURN : w.turn);
+        const then = { ...viewAt({ ...cam, yaw: front, pitch: view.pitch }), lens: home() };
+        const at = out ? beside().at : behind(w.x, w.y, wall(), then).map((v, n) => v + toFingers(w, yaw)[n]);
         hand.goal = [...at, yaw, 2 * w.half[1] * labelEm * scaleAt(wall())];
       }
-      ex.engine_set_grip(eng, k, on ? 1 : 0, ...hand.goal);
+      ex.engine_set_grip(eng, k, !on ? 0 : Math.abs(far) > 0.02 ? 1 : 2, ...hand.goal);
     });
   }
 
   // A plate in a hand, and the letters that leave it for the head of the text
   function carry(dt) {
     plates.forEach((w, i) => {
-      const k = +(i > 2), [x, y, z, yaw] = grips(k), to = toFingers(w, yaw);
+      const k = +(i < 3), [x, y, z, yaw] = grips(k), to = toFingers(w, yaw);
       glide(w, "held", hands[k].holds && hands[k].item === i ? 1 : 0, 20, dt);
       const [px, py, far] = onPage([x - to[0], y - to[1], z - to[2]]);
       const mix = (key, goal) => { w[key] += (goal - w[key]) * w.held; };

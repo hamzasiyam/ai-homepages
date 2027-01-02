@@ -68,29 +68,38 @@ fn thumb_base(side: f32, anchor: Vec3) -> Mat4 {
 }
 
 /// Where a hand holds a plate of the menu: between the tips of thumb and index finger, this far along the
-/// hand and out of the palm. The hand leans back from the plate, and its side with the thumb turns to the viewer.
-const PINCH_ALONG: f32 = 0.102;
-const PINCH_OUT: f32 = 0.079;
-const PINCH_LEAN: f32 = 0.35;
-const PINCH_TURN: f32 = 0.70;
+/// hand and out of the palm. Its edge with the little finger turns to the viewer, who sees the two tips from the side.
+const PINCH_ALONG: f32 = 0.096;
+const PINCH_OUT: f32 = 0.070;
+const PINCH_TURN: f32 = 0.10;
 /// Gap between the open fingertips and the edges of the plate.
 const PINCH_OPEN: f32 = 0.016;
 /// Share of the way to a plate that a hand makes per second, and how fast that pace can change: a hand that is called
 /// back half way slows down first.
-const REACH_PACE: f32 = 2.4;
-const REACH_PUSH: f32 = 20.0;
-/// Direction of the elbow while the hand is at a plate: outward, up, forward. Lower, the arm would cut into the chest.
-const PINCH_ELBOW: [f32; 3] = [0.82, -0.57, 0.0];
-/// Angle from the way the chest faces to a plate that its hand holds. (1.41: what the waist adds to a turn of the chest.)
-const PINCH_OPEN_CHEST: f32 = 0.60;
+const REACH_PACE: f32 = 1.3;
+const REACH_PUSH: f32 = 8.0;
+/// Direction of the elbow while the hand is at a plate: outward, up, forward. Inward, the arm would cut into the chest.
+const PINCH_ELBOW: [f32; 3] = [0.50, -0.85, 0.0];
+/// The arm crosses in front of the chest, and the opening of the chest lets it in by 5 degrees only: so the chest turns
+/// until it faces the plate, this far at most, and the shoulder comes forward.
+const PINCH_CHEST: f32 = 1.10;
+const PINCH_SHOULDER: f32 = 0.15;
+/// Height at which the hand crosses in front of the chest: higher, it would pass in front of the face.
+const PINCH_LOW: f32 = 1.26;
+/// How far the chest turns for each step of its own joint: the waist below it turns along.
+const WAIST: f32 = 1.41;
 /// Pads of thumb and index finger: way from the last joint, radius, and bend of that joint by the one before it.
-const PAD: [(f32, f32, f32); 2] = [(0.018, 0.0078, 0.6), (0.014, 0.0070, 0.5)];
+const PAD: [(f32, f32, f32); 2] = [(0.018, 0.0093, 0.6), (0.014, 0.0083, 0.5)];
 /// Curl of the other three fingers meanwhile.
 const PINCH_CURL: [f32; 3] = [0.16, 0.24, 0.36];
 
-/// The way of one hand to a plate of the menu and back, see `Rig::set_grip`.
+/// What a hand does, see `Rig::set_grip`. 1 = it comes and waits.
+pub const LEAVE: u32 = 0;
+pub const TAKE: u32 = 2;
+
+/// The way of one hand to a plate of the menu and back.
 struct Grip {
-    on: bool,
+    task: u32,
     /// Middle between the two fingertips, then the way the plate faces (yaw): where it should be, and where it is.
     goal: [f32; 4],
     at: [Spring; 4],
@@ -102,6 +111,27 @@ struct Grip {
     close: Spring,
     /// What the springs of `at` and `close` follow: softened, so that every joint starts gently.
     soft: [f32; 5],
+    /// The chest is this far (yaw) from facing the plate, and the hand as far from the plate: the body carries the arm.
+    behind: f32,
+}
+
+impl Grip {
+    /// The way the chest faces while the hand is at the plate.
+    fn chest(&self) -> f32 {
+        clamp(self.at[0].value.atan2(self.at[2].value), -PINCH_CHEST, PINCH_CHEST)
+    }
+}
+
+/// The hand stands upright at a plate this high, and leans out to a low one: its forearm stays off the face.
+fn pinch_lean(y: f32) -> f32 {
+    0.6 * smoothstep(1.62, 1.34, y)
+}
+
+/// What is left of the way `len` to a goal: close to its `full` length a limb gives way softly, because one that locks
+/// would snap open again.
+fn within(len: f32, full: f32, soft: f32) -> f32 {
+    let near = full - soft;
+    if len > near { full - soft * ((near - len) / soft).exp() } else { len }
 }
 
 /// Bends a finger of the plane (along the hand, out of the palm) until the pad of its tip is at `to`: the
@@ -114,11 +144,12 @@ fn bend_to(f: &Finger, base: (f32, f32), pad: f32, share: f32, way: f32, to: (f3
         let (s2, c2) = (q * (1.0 + share)).sin_cos();
         (f.len[0] + f.len[1] * c1 + pad * c2, f.len[1] * s1 + pad * s2)
     };
+    let reach = within(x.hypot(y), f.len[0] + f.len[1] + pad, 0.004);
     let (mut lo, mut hi) = (0.0f32, 2.2f32);
     for _ in 0..16 {
         let q = 0.5 * (lo + hi);
         let t = tip(q);
-        if t.0.hypot(t.1) > x.hypot(y) { lo = q } else { hi = q }
+        if t.0.hypot(t.1) > reach { lo = q } else { hi = q }
     }
     let t = tip(lo);
     (y.atan2(x) - way * t.1.atan2(t.0), lo)
@@ -265,14 +296,15 @@ impl Rig {
             focus_z: Spring::new(2.2, 14.0, 0.90),
             hover_elapsed: 0.0,
             grips: [(); 2].map(|_| Grip {
-                on: false,
+                task: LEAVE,
                 goal: [0.0; 4],
-                at: [Spring::new(0.0, 16.0, 1.0); 4],
+                at: [Spring::new(0.0, 12.0, 1.0); 4],
                 height: 0.04,
                 reach: 0.0,
                 pace: 0.0,
                 close: Spring::new(0.0, 30.0, 1.0),
                 soft: [0.0; 5],
+                behind: 0.0,
             }),
         };
         rig.step(0.016);
@@ -294,17 +326,17 @@ impl Rig {
         }
     }
 
-    /// Sends a hand (0 = left on the page, 1 = right) to a plate of this height, to take it between two fingers.
-    /// `on` = false: it brings the plate to this place, lets go of it there, and leaves. `at` is the place between the
-    /// fingertips, `yaw` the way the plate faces.
-    pub fn set_grip(&mut self, hand: usize, on: bool, at: Vec3, yaw: f32, height: f32) {
+    /// Sends a hand (0 = left on the page, 1 = right) to a plate of this height. `task` 1: it waits there with open fingers.
+    /// TAKE: it takes the plate between two of them. LEAVE: it brings the plate to this place, lets go of it there, and
+    /// leaves. `at` is the place between the fingertips, `yaw` the way the plate faces.
+    pub fn set_grip(&mut self, hand: usize, task: u32, at: Vec3, yaw: f32, height: f32) {
         let (g, goal) = (&mut self.grips[hand], [at.x, at.y, at.z, yaw]);
         if !goal.iter().chain([&height]).all(|v| v.is_finite()) { return; }
         if g.reach == 0.0 {
             for (s, v) in g.at.iter_mut().zip(goal) { s.value = v; s.vel = 0.0; }
             g.soft[..4].copy_from_slice(&goal);
         }
-        g.on = on;
+        g.task = task;
         g.goal = goal;
         g.height = height;
     }
@@ -313,7 +345,7 @@ impl Rig {
     /// the fingers have closed.
     pub fn grip(&self, hand: usize) -> [f32; 5] {
         let (g, f) = (&self.grips[hand], self.pinch_point(hand));
-        [f.x, f.y, f.z, g.at[3].value, g.close.value]
+        [f.x, f.y, f.z, g.at[3].value + g.behind, g.close.value]
     }
 
     fn pinch_point(&self, hand: usize) -> Vec3 {
@@ -349,10 +381,11 @@ impl Rig {
 
         // --- Distribute kinematics across the chain: gaze -> head -> neck -> thorax -> abdomen ---
         let mut t_yaw = clamp(total_yaw * 0.30, -0.34, 0.34);
-        // A hand with a plate opens the chest: turned until the plate is in front of its own shoulder, not of the chest.
-        for (k, g) in self.grips.iter().enumerate() {
-            let (side, to) = (k as f32 * 2.0 - 1.0, g.at[0].value.atan2(g.at[2].value));
-            t_yaw += (clamp((to - side * PINCH_OPEN_CHEST) / 1.41, -0.34, 0.34) - t_yaw) * smoothstep(0.0, 0.88, g.reach);
+        // The chest turns to the plate of a hand, and sooner to one that it goes to take than to one that it leaves.
+        for coming in [false, true] {
+            for g in self.grips.iter().filter(|g| (g.task != LEAVE) == coming) {
+                t_yaw += (g.chest() / WAIST - t_yaw) * smoothstep(0.0, 0.12, g.reach);
+            }
         }
         let t_pitch = clamp(total_pitch * 0.16, -0.10, 0.12) + breath * 0.022;
         let t_roll = clamp(-total_yaw * 0.08, -0.09, 0.09);
@@ -525,6 +558,7 @@ impl Rig {
             let is_near = (side < 0.0 && l_near) || (side > 0.0 && r_near);
             let k = (side > 0.0) as usize;
             let scap_yaw = self.scap_yaw[k].step(if is_near { side * 0.14 } else { -side * 0.06 * hover_amt }, dt);
+            let scap_yaw = scap_yaw + (-side * PINCH_SHOULDER - scap_yaw) * smoothstep(0.0, 0.88, self.grips[k].reach);
             let clav_m = thorax_m
                 .mul(Mat4::translate(Vec3::new(side * CLAV_X, CLAV_Y, CLAV_Z)))
                 .mul(Mat4::euler_yxz(scap_yaw, 0.0, -side * clav_lift));
@@ -538,13 +572,17 @@ impl Rig {
 
             // A hand on its way to a plate: first the arm swings up to a place behind it, then the open fingers
             // come around its edges, and close.
+            let other = self.grips[1 - k].reach;
             let g = &mut self.grips[k];
-            let off = (0..3).map(|i| (g.at[i].value - g.goal[i]).powi(2)).sum::<f32>().sqrt();
-            let there = g.close.value > 0.5 || g.reach > 0.82 && off < 0.006;
-            let hold = if g.on { there } else { g.close.value > 0.95 && off > 0.012 };
+            g.behind = thorax_m.m[8].atan2(thorax_m.m[10]) - g.chest();
+            let off = (0..3).map(|i| (g.at[i].value - g.goal[i]).powi(2)).sum::<f32>().sqrt() + 0.4 * g.behind.abs();
+            let there = g.close.value > 0.5 || g.task == TAKE && g.reach > 0.82 && off < 0.018;
+            let hold = if g.task != LEAVE { there } else { g.close.value > 0.95 && off > 0.012 };
             g.soft[4] += (hold as u32 as f32 - g.soft[4]) * (1.0 - (-30.0 * dt).exp());
             let close = g.close.step(g.soft[4], dt);
-            let pace = if g.on || close > 0.1 { REACH_PACE } else { -REACH_PACE };
+            // Both arms would meet in front of the chest: one waits until the other is well on its way down.
+            let free = other < 0.60 || g.reach > other;
+            let pace = if g.task != LEAVE && free || close > 0.1 { REACH_PACE } else { -REACH_PACE };
             g.pace += clamp(pace - g.pace, -REACH_PUSH * dt, REACH_PUSH * dt);
             g.reach = clamp(g.reach + g.pace * dt, 0.0, 1.0);
             if g.reach == 0.0 { g.pace = 0.0; }
@@ -555,22 +593,27 @@ impl Rig {
             });
             let swing = smoothstep(0.0, 0.88, reach);
             if swing > 0.0 {
+                let (s, c) = g.behind.sin_cos();
+                let (px, pz, yaw) = (px * c + pz * s, pz * c - px * s, yaw + g.behind);
                 let (face, right) = (Vec3::new(yaw.sin(), 0.0, yaw.cos()), Vec3::new(yaw.cos(), 0.0, -yaw.sin()));
-                let tips = face.scale(PINCH_TURN.cos()).add(right.scale(side * PINCH_TURN.sin()));
-                let along = Vec3::Y.scale(PINCH_LEAN.cos()).add(tips.scale(PINCH_LEAN.sin()));
-                let out = tips.scale(PINCH_LEAN.cos()).sub(Vec3::Y.scale(PINCH_LEAN.sin()));
+                // It crosses low in front of the chest and rises beside the face, a little nearer to the viewer. Then it
+                // moves back, and the plate slides between the open fingers.
+                let rise = smoothstep(0.45, 1.0, reach) * (1.0 - smoothstep(0.15, 0.75, g.behind.abs()));
+                let py = py - (py - PINCH_LOW).max(0.0) * (1.0 - rise);
+                let (rho, lean) = (PINCH_TURN, pinch_lean(py));
+                let tips = right.scale(-side * rho.cos()).sub(face.scale(rho.sin()));
+                let along = Vec3::Y.scale(lean.cos()).add(tips.scale(lean.sin()));
+                let out = tips.scale(lean.cos()).sub(Vec3::Y.scale(lean.sin()));
                 let (x, y) = (out.scale(-side), along.scale(-1.0));
                 let z = x.cross(y);
                 let hand = Vec3::new(px, py, pz)
-                    .sub(tips.scale(0.06 * (1.0 - smoothstep(0.70, 1.0, reach))))
+                    .add(Vec3::Z.scale(0.08 * (1.0 - smoothstep(0.75, 1.0, reach))))
                     .sub(along.scale(PINCH_ALONG))
                     .sub(out.scale(PINCH_OUT))
                     .sub(z.scale(FINGERS[1].anchor.z));
                 let from = joint.transform_point(Vec3::ZERO);
-                // Close to its full length the arm gives way softly: an elbow that locks would snap open again.
-                let (way, full, soft) = (hand.sub(from), UPPER_ARM_LEN + FOREARM_LEN, 0.05);
-                let (len, near) = (way.len(), full - soft);
-                let hand = if len > near { from.add(way.scale((full - soft * ((near - len) / soft).exp()) / len)) } else { hand };
+                let way = hand.sub(from);
+                let hand = from.add(way.scale(within(way.len(), UPPER_ARM_LEN + FOREARM_LEN, 0.05) / way.len()));
                 let chest = |v: Vec3| thorax_m.transform_point(v).sub(thorax_m.transform_point(Vec3::ZERO));
                 let pole = chest(Vec3::new(side * PINCH_ELBOW[0], PINCH_ELBOW[1], PINCH_ELBOW[2]));
                 let (mid, hand) = two_bone_ik(from, hand, UPPER_ARM_LEN, FOREARM_LEN, pole);
@@ -597,14 +640,15 @@ impl Rig {
                     thumb_base(side, f.anchor)
                 } else {
                     let fan = spread + if fi == 1 { -spread * swing } else { 0.0 };
-                    Mat4::translate(f.anchor).mul(Mat4::rot_x(-FINGER_SPREAD[fi] * fan))
+                    Mat4::translate(Vec3::new(side * f.anchor.x, f.anchor.y, f.anchor.z)).mul(Mat4::rot_x(-FINGER_SPREAD[fi] * fan))
                 };
                 let mut hold = [0.0; 3];
                 if fi < 2 {
                     // The index finger goes over the plate, the thumb under it.
                     let way = if fi == 0 { -1.0 } else { 1.0 };
                     let h = way * (0.5 * g.height + PINCH_OPEN * (1.0 - close) + PAD[fi].1);
-                    let to = (PINCH_ALONG + h * PINCH_LEAN.cos(), PINCH_OUT - h * PINCH_LEAN.sin());
+                    let lean = pinch_lean(py); // as at the plate: with the tilt of the rising hand the finger would jerk
+                    let to = (PINCH_ALONG + h * lean.cos(), PINCH_OUT - h * lean.sin());
                     let (first, mid) = bend_to(f, (-f.anchor.y, -f.anchor.x), PAD[fi].0, PAD[fi].2, way, to);
                     hold = [first, mid, mid * PAD[fi].2];
                     if fi == 0 {

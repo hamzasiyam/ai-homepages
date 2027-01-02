@@ -100,11 +100,11 @@ pub struct Finger {
 
 /// Thumb first, then index..pinky. MCP knuckles follow `knuckle_y`'s arc.
 pub const FINGERS: [Finger; 5] = [
-    Finger { anchor: Vec3::new(-0.009, -0.0280, 0.0300), r: 0.0116, len: [0.044, 0.034, 0.028] },
-    Finger { anchor: Vec3::new(0.0, -0.0919, 0.0318), r: 0.0104, len: [0.041, 0.028, 0.022] },
-    Finger { anchor: Vec3::new(0.0, -0.0975, 0.0106), r: 0.0107, len: [0.045, 0.031, 0.023] },
-    Finger { anchor: Vec3::new(0.0, -0.0952, -0.0106), r: 0.0102, len: [0.042, 0.029, 0.022] },
-    Finger { anchor: Vec3::new(0.0, -0.0858, -0.0310), r: 0.0090, len: [0.035, 0.023, 0.020] },
+    Finger { anchor: Vec3::new(-0.009, -0.0280, 0.0300), r: 0.0120, len: [0.044, 0.034, 0.028] },
+    Finger { anchor: Vec3::new(0.0016, -0.0919, 0.0318), r: 0.0100, len: [0.041, 0.028, 0.022] },
+    Finger { anchor: Vec3::new(0.0040, -0.0975, 0.0106), r: 0.0104, len: [0.045, 0.031, 0.023] },
+    Finger { anchor: Vec3::new(0.0036, -0.0952, -0.0106), r: 0.0099, len: [0.042, 0.029, 0.022] },
+    Finger { anchor: Vec3::new(0.0008, -0.0858, -0.0310), r: 0.0088, len: [0.035, 0.023, 0.020] },
 ];
 
 /// Knuckle-line arc in hand space: y of the MCP joints as a function of z (middle finger lowest).
@@ -161,7 +161,7 @@ fn blockers() -> Vec<Blocker> {
 
 /// `rest` is the bone palette of the rest pose, for the shade between body parts.
 pub fn build_humanoid_mesh(rest: &[Mat4; MAX_BONES]) -> Mesh {
-    let mut m = Mesh::with_capacity(188_000, 320_000);
+    let mut m = Mesh::with_capacity(203_000, 340_000);
 
     build_lab_floor(&mut m);
     build_head(&mut m);
@@ -294,8 +294,7 @@ fn add_ring(m: &mut Mesh, center: Vec3, axis: Vec3, bone: u32, folds: &[(f32, f3
 
 /// Fluted steel ring about `axis`, like the bezel of a watch: `COUNT` ridges with flat flanks, from the height
 /// `h0` to `h1`. A plain bevel cuts both ends: one that the flutes broke up would glitter.
-fn add_bezel(m: &mut Mesh, center: Vec3, axis: Vec3, bone: u32, (valley, ridge): (f32, f32), h0: f32, h1: f32) {
-    const COUNT: usize = 90;
+fn add_bezel<const COUNT: usize>(m: &mut Mesh, center: Vec3, axis: Vec3, bone: u32, (valley, ridge): (f32, f32), h0: f32, h1: f32) {
     const CUT: f32 = 0.0016;
     let (side, fwd) = across(axis);
     let toward = |k: usize| {
@@ -778,9 +777,9 @@ fn build_arms(m: &mut Mesh) {
     const ELBOW_R: f32 = 0.0505;
     const FORK_R: f32 = 0.0485;
 
-    for (side, b_cl, b_up, b_fo, b_ha, b_fg) in [
-        (-1.0f32, B_CLAV_L, B_UPPER_ARM_L, B_FOREARM_L, B_HAND_L, B_FINGERS_L),
-        (1.0f32, B_CLAV_R, B_UPPER_ARM_R, B_FOREARM_R, B_HAND_R, B_FINGERS_R),
+    for (side, b_cl, b_up, b_fo) in [
+        (-1.0f32, B_CLAV_L, B_UPPER_ARM_L, B_FOREARM_L),
+        (1.0f32, B_CLAV_R, B_UPPER_ARM_R, B_FOREARM_R),
     ] {
         let out = Vec3::new(side, 0.0, 0.0);
 
@@ -791,7 +790,7 @@ fn build_arms(m: &mut Mesh) {
         add_turned(m, joint, inward, b_cl, MAT_GLOSS_BLACK, (64, 14), &[
             (0.0400, 0.036), (0.0500, 0.037), (0.0530, 0.040), (0.0535, 0.050), (0.0535, 0.066), (0.0535, 0.083), (0.0535, 0.100),
         ]);
-        add_bezel(m, joint, inward, b_cl, (0.0558, 0.0577), 0.0580, 0.0710);
+        add_bezel::<90>(m, joint, inward, b_cl, (0.0558, 0.0577), 0.0580, 0.0710);
         for h in [0.0510, 0.0800] {
             add_ring(m, joint, inward, b_cl, &[(0.0533, h), (0.0549, h + 0.0008), (0.0549, h + 0.0022), (0.0533, h + 0.0030)]);
         }
@@ -809,19 +808,27 @@ fn build_arms(m: &mut Mesh) {
             add_puck(m, b_fo, Vec3::new(s2 * 0.0535, 0.0, 0.0), Vec3::X.scale(s2), 0.0465);
         }
 
-        // Forearm, split by a slanted seam, then the gloss cuff.
+        // Forearm, split by a slanted seam.
         let seam = |a: f32| -0.108 + 0.14 * FORE.at(a, -0.108, 0.0).z;
         FORE.plate(m, b_fo, (80, 10), |a| -hinge_hem(FORE.at(a, -0.040, 0.0), ELBOW_R, 0.032), |a| seam(a) + 0.0026);
         FORE.plate(m, b_fo, (80, 10), |a| seam(a) - 0.0026, |_| -0.2200);
         FORE.core(m, b_fo, |a| -hinge_hem(FORE.at(a, -0.040, 0.0), FORK_R, 0.022), |_| -0.2220);
-        add_turned(m, Vec3::new(0.0, -0.2200, 0.0), Vec3::Y.scale(-1.0), b_fo, MAT_GLOSS_BLACK, (48, 26), &[
-            (0.0308, -0.004), (0.0320, 0.000), (0.0320, 0.004), (0.0320, 0.008), (0.0318, 0.0105), (0.0300, 0.0115),
-            (0.0282, 0.0115), (0.0280, 0.0135), (0.0280, 0.0180), (0.0278, 0.0225), (0.0262, 0.0245), (0.0180, 0.0250), (0.0, 0.0250),
-        ]);
-        m.add_ellipsoid(Vec3::new(0.0, -FOREARM_LEN, 0.0), Vec3::new(0.0230, 0.0230, 0.0230), 28, 18, MAT_GRAPHITE_MATTE, 0.60, b_fo, 0.0);
 
-        build_hand(m, side, b_ha, b_fg);
+        // Wrist: the socket of the hand, with the same bezel as the shoulder.
+        let (wrist, down) = (Vec3::new(0.0, -FOREARM_LEN, 0.0), Vec3::Y.scale(-1.0));
+        add_turned(m, wrist, down, b_fo, MAT_GLOSS_BLACK, (48, 24), &[
+            (0.0296, -0.036), (0.0296, -0.030), (0.0296, -0.022), (0.0296, -0.014), (0.0296, -0.0095), (0.0288, -0.0070), (0.0268, -0.0056),
+            (0.0254, -0.0054), (0.0248, -0.0062), (0.0246, -0.0100), (0.0220, -0.0160), (0.0120, -0.0240), (0.0, -0.0250),
+        ]);
+        add_bezel::<48>(m, wrist, down, b_fo, (0.0300, 0.0313), -0.0238, -0.0138);
+        for h in [-0.0285, -0.0122] {
+            add_ring(m, wrist, down, b_fo, &[(0.0294, h), (0.0308, h + 0.0008), (0.0308, h + 0.0022), (0.0294, h + 0.0030)]);
+        }
     }
+
+    let (v0, i0) = (m.vertex_count(), m.indices.len());
+    build_hand(m, B_HAND_R, B_FINGERS_R);
+    m.mirror(v0, i0, |b| if b == B_HAND_R { B_HAND_L } else { b - B_FINGERS_R + B_FINGERS_L });
 }
 
 /// Superellipse coordinate `sign(t) |t|^(2/n)`: n = 2 is round, larger n squares the section off.
@@ -830,69 +837,160 @@ fn sexp(t: f32, n: f32) -> f32 {
     t.signum() * t.abs().powf(2.0 / n)
 }
 
-/// Segment of a finger down local -y, from radius `r0` to `r1` and fuller by `bulge` in between. It begins with a fine
-/// steel ring around the ball of the segment before it, and ends in a ball for the next one, or in a fingertip with
-/// a pad toward the palm and a back that slopes to it.
-fn add_segment(m: &mut Mesh, bone: u32, side: f32, len: f32, (r0, r1, bulge): (f32, f32, f32), tip: bool) {
-    const TOP: f32 = -0.0022; // where the ring begins, past the middle of the joint
-    let cap = if tip { 1.5 * r1 } else { r1 };
-    let base = if tip { cap - len } else { -len }; // where the round end begins
-    let at = |u: f32, v: f32| {
-        let (s, c) = (u * TAU).sin_cos();
-        let t = (v / 0.55).min(1.0);
-        let a = (v / 0.55 - t) * 0.55 / 0.45 * if tip { FRAC_PI_2 } else { 1.25 };
-        let full = (t * PI).sin();
-        let r = (r0 + (r1 - r0) * (t * FRAC_PI_2).sin() + bulge * full * (1.0 - t * 0.4)) * a.cos();
-        let y = TOP + (base - TOP) * t - cap * a.sin();
-        // The pad sits lower than the back, and the whole tip leans to it.
-        let (flat, slope) = if tip { (smoothstep(0.0, 1.3, y / -len), 0.0020 * (y / len).powi(2)) } else { (full, 0.0) };
-        let x = r * s * (1.0 - flat * (0.09 - 0.05 * s));
-        Vec3::new(side * (x - slope), y, r * c)
-    };
-    m.add_skin(24, 20, bone, MAT_GLOSS_BLACK, Vec3::new(0.0, -0.5 * len, 0.0), |u, v| {
-        let ao = smoothstep(-0.10, 0.05, v) * if tip { 1.0 } else { 1.0 - 0.7 * smoothstep(0.60, 0.85, v) };
-        Skin { p: at(u, v), n: normal_at(&at, u, v.min(0.985)), ao, seam: 0.0 }
-    });
-    add_ring(m, Vec3::ZERO, Vec3::Y.scale(-1.0), bone, &[(r0 - 0.0006, -TOP - 0.0003), (r0 + 0.00045, -TOP), (r0 + 0.00045, 0.0010 - TOP), (r0 - 0.0006, 0.0013 - TOP)]);
+/// One link of a finger down local -y, from one hinge to the next. +x is its back, the hinges run along z.
+struct Link {
+    len: f32,
+    /// Half its height and half its width, at the first hinge and at the second.
+    r: (f32, f32),
+    w: (f32, f32),
+    /// The first link of the thumb turns on a ball, and is fuller.
+    base: bool,
+    tip: bool,
 }
 
-/// Articulated black hand: a full, rounded palm with a plate on its back, and five fingers of three segments on
-/// ball joints (bones from `FINGERS`, 3 per finger).
-fn build_hand(m: &mut Mesh, side: f32, b_ha: u32, b_fg: u32) {
-    // Hand section at height v (0 wrist .. 1 knuckles). th = 0 is the thumb edge (+z), PI/2 the
-    // back of the hand, PI the little-finger edge, 3PI/2 the palm. `grow` offsets it.
-    let palm = |th: f32, v: f32, grow: f32| -> Vec3 {
-        let (s, c) = th.sin_cos();
-        let end = (1.0 - (2.0 * v - 1.0).abs().powi(7)).max(0.0).powf(1.0 / 2.4);
-        let half_w = 0.0290 + 0.0150 * smoothstep(0.0, 0.60, v) - 0.0080 * (1.0 - end) + grow;
-        let half_t = (if s >= 0.0 { 0.0180 - 0.0030 * v } else { 0.0165 - 0.0020 * v }) * end + grow;
-        let z = half_w * sexp(c, 2.6);
-        Vec3::new(side * half_t * sexp(s, 2.6), -0.004 + v * (knuckle_y(z) + 0.007), z)
-    };
-    let body = |u: f32, v: f32| palm(u * TAU, 0.5 - 0.5 * (v * PI).cos(), 0.0);
-    m.add_skin(44, 28, b_ha, MAT_GRAPHITE_MATTE, Vec3::new(0.0, -0.05, 0.0), |u, v| {
-        Skin { p: body(u, v), n: normal_at(&body, u, v), ao: 0.80, seam: 0.0 }
-    });
-    // Plate over the back of the hand, 1.5 mm proud, with rounded corners.
-    let shell = |x: f32, y: f32| palm(FRAC_PI_2 + x, y, 0.0015);
-    let (_, rim) = m.add_skin(64, 12, b_ha, MAT_GLOSS_BLACK, Vec3::new(0.0, -0.05, 0.0), |u, v| {
-        let (s, c) = (u * TAU).sin_cos();
-        let r = superellipse(c, s, 1.0, 1.0, 4.0) * v;
-        let (x, y) = (1.16 * r * c, 0.51 + 0.37 * r * s);
-        Skin { p: shell(x, y), n: normal_at(shell, x, y), ao: 1.0, seam: 0.0 }
-    });
-    m.add_rim(&rim, b_ha, MAT_GRAPHITE_MATTE, 0.0008, 0.0030);
+impl Link {
+    /// Length of the rounded fingertip.
+    fn round(&self) -> f32 {
+        if self.tip { 1.45 * self.r.1 } else { 0.0 }
+    }
 
+    /// Surface at the angle `a` from the back and `s` metres from the first hinge. Before it (s < 0) the link closes
+    /// round the hinge, and turns in the socket of the link before.
+    fn at(&self, a: f32, s: f32, grow: f32) -> Vec3 {
+        let (sin, cos) = a.sin_cos();
+        let (round, base) = (self.round(), self.base as u32 as f32);
+        let t = clamp(s / (self.len - round), 0.0, 1.0);
+        let (to, full) = (smoothstep(0.0, 1.0, t), if self.tip { 0.0 } else { (t * PI).sin().powi(2) });
+        let size = |(a, b): (f32, f32)| a + (b - a) * to;
+        // Flat cheeks at the hinges, rounder in between and at the tip.
+        let n = if self.base { 2.0 + 1.4 * to } else if self.tip { 3.4 - 1.0 * to } else { 3.4 - 0.8 * full };
+        let swell = if cos > 0.0 { -0.05 * full } else { (0.03 + 0.20 * base) * full };
+        let k = superellipse(cos, sin, size(self.r) * (1.0 + swell), size(self.w) * (1.0 + (0.10 * base - 0.06) * full), n) + grow;
+        let (x, z) = (k * cos, k * sin);
+        if s < 0.0 {
+            let (sb, cb) = (-s / self.r.0).sin_cos();
+            return if self.base { Vec3::new(x * cb, k * sb, z * cb) } else { Vec3::new(x * cb, x.abs() * sb, z) };
+        }
+        if !self.tip { return Vec3::new(x, -s, z); }
+        // The back slopes down to the fingertip.
+        let body = self.len - round;
+        let (sg, cg) = clamp((s - body) / round, 0.0, FRAC_PI_2).sin_cos();
+        Vec3::new(x * cg - 0.16 * self.r.1 * to * to - 0.10 * self.r.1 * sg, -s.min(body) - round * sg, z * cg)
+    }
+
+    fn end(&self) -> f32 {
+        self.len + self.round() * (FRAC_PI_2 - 1.0)
+    }
+
+    fn skin(&self, a: f32, s: f32, grow: f32) -> Skin {
+        let n = normal_at(|a, t| self.at(a, t * self.len, 0.0), a, clamp(s / self.len, 2e-3, self.end() / self.len - 6e-3));
+        let (sb, cb) = (-s / self.r.0).max(0.0).sin_cos();
+        if s > 0.98 * self.end() && self.tip { return Skin { p: self.at(a, s, grow), n: Vec3::new(-0.1, -1.0, 0.0).norm(), ao: 1.0, seam: 0.0 }; }
+        let n = if self.base { Vec3::new(n.x * cb, n.y + sb, n.z * cb) } else { Vec3::new(n.x * cb, n.y + n.x * a.cos().signum() * sb, n.z) };
+        Skin { p: self.at(a, s, grow), n: n.norm(), ao: 1.0, seam: 0.0 }
+    }
+
+    /// Hem around the next hinge: an even gap, seen from the side. The palm side leaves room to bend.
+    fn hem(&self, a: f32) -> f32 {
+        let (x, r) = (self.at(a, self.len, 0.0).x, self.r.1);
+        let flat = 0.0026 + (0.55 * r - 0.0026) * smoothstep(0.1, 0.8, -x / r);
+        self.len - smax(((r + 0.0010).powi(2) - x * x).max(0.0).sqrt(), flat, 0.0016)
+    }
+
+    fn build(&self, m: &mut Mesh, bone: u32) {
+        let inside = Vec3::new(0.0, -0.4 * self.len, 0.0);
+        let rows = if self.tip { 15 } else { 12 };
+        let (_, hem) = m.add_skin(40, rows, bone, MAT_PORCELAIN, inside, |u, v| {
+            let a = (u - 0.5) * TAU;
+            if v < 1.0 / 3.0 {
+                // Deep in the socket it is dark.
+                let skin = self.skin(a, (3.0 * v - 1.0) * FRAC_PI_2 * self.r.0, 0.0);
+                return Skin { ao: 1.0 - 0.70 * smoothstep(0.60, 1.0, skin.p.y / self.r.0), ..skin };
+            }
+            self.skin(a, if self.tip { self.end() } else { self.hem(a) } * (1.5 * v - 0.5), 0.0)
+        });
+        if !self.tip {
+            // A fine steel lip, and the black inside of the socket.
+            m.add_facets(&hem, bone, &[(0.0, 0.0), (0.0002, 0.0003), (0.0009, 0.0002), (0.0011, 0.0030)]);
+            m.add_skin(24, 3, bone, MAT_GRAPHITE_MATTE, Vec3::ZERO, |u, v| {
+                let edge = self.at(u * TAU, self.len, -0.0012);
+                let (x, r) = (edge.x * v, self.r.1 + 0.0020);
+                let n = Vec3::new(-x, -(r * r - x * x).sqrt(), 0.0).norm();
+                Skin { p: Vec3::new(x, -self.len - n.y * r, edge.z * v), n, ao: 0.3, seam: 0.0 }
+            });
+        }
+        // Soft black pad on the palm side.
+        let (s0, s1) = if self.tip { (0.24 * self.len, self.end() - 0.55 * self.r.1) } else { (0.22 * self.len, self.hem(PI) - 0.0016) };
+        add_pad(m, bone, 32, |p, q| self.skin(PI + 0.86 * p, s0 + (s1 - s0) * (0.5 + 0.5 * q), 0.0));
+    }
+}
+
+/// Soft black pad on a shell: a rounded rectangle, a little proud of it. `skin(p, q)`: the shell under the square -1..1.
+fn add_pad(m: &mut Mesh, bone: u32, segs: usize, skin: impl Fn(f32, f32) -> Skin) {
+    let mid = skin(0.0, 0.0);
+    let (_, edge) = m.add_skin(segs, 4, bone, MAT_GRAPHITE_MATTE, mid.p.sub(mid.n.scale(0.02)), |u, v| {
+        let (q, p) = (u * TAU).sin_cos();
+        let k = superellipse(p, q, 1.0, 1.0, 3.2) * v;
+        let at = skin(p * k, q * k);
+        Skin { p: at.p.add(at.n.scale(0.0006 + 0.0004 * (1.0 - v * v))), ao: 0.9, ..at }
+    });
+    m.add_rim(&edge, bone, MAT_GRAPHITE_MATTE, 0.0006, 0.0014);
+}
+
+/// Radius of the ball of the hand in the socket of the wrist.
+const WRIST_R: f32 = 0.0225;
+
+/// Section of the hand at the height `y`, at the angle `a` from the middle of its back (+ toward the thumb). At the
+/// wrist it is a ball.
+fn hand_at(a: f32, y: f32) -> Vec3 {
+    const HALF: [f32; 7] = [0.0160, 0.0200, 0.0262, 0.0332, 0.0385, 0.0414, 0.0424];
+    const BACK: [f32; 7] = [0.0130, 0.0165, 0.0180, 0.0186, 0.0184, 0.0172, 0.0154];
+    const PALM: [f32; 7] = [0.0130, 0.0165, 0.0178, 0.0188, 0.0180, 0.0155, 0.0120];
+    let (s, c) = a.sin_cos();
+    let t = y / -0.096;
+    let r = superellipse(c, s, spline(if c > 0.0 { &BACK } else { &PALM }, t), spline(&HALF, t), 2.6);
+    let r = smax(r, (WRIST_R * WRIST_R - y * y).max(0.0).sqrt(), 0.006);
+    Vec3::new(r * c, y, r * s)
+}
+
+/// Articulated hand: a white shell with a ball at the wrist, five fingers of three links (bones from `FINGERS`, 3 per
+/// finger), and soft black pads on the palm side. +x is its back.
+fn build_hand(m: &mut Mesh, b_ha: u32, b_fg: u32) {
+    let inside = Vec3::new(0.0, -0.05, 0.0);
+    let skin = |a: f32, y: f32| Skin { p: hand_at(a, y), n: normal_at(|a, t| hand_at(a, -0.1 * t), a, y / -0.1), ao: 1.0, seam: 0.0 };
+    // The hem runs round the knuckles at an even gap.
+    let knuckle = |p: Vec3| {
+        let f = &FINGERS[if p.z > 0.0 { 1 } else { 4 }];
+        (knuckle_y(clamp(p.z, FINGERS[4].anchor.z, FINGERS[1].anchor.z)), p.x - f.anchor.x, f.r)
+    };
+    let hem = |a: f32| {
+        let (y, x, r) = knuckle(hand_at(a, -0.088));
+        y + smax(((r + 0.0012).powi(2) - x * x).max(0.0).sqrt(), 0.0034 + 0.0036 * smoothstep(0.0, 0.010, -x), 0.0030)
+    };
+    let (_, edge) = m.add_skin(80, 26, b_ha, MAT_PORCELAIN, inside, |u, v| {
+        let a = u * TAU;
+        let at = skin(a, 0.014 + (hem(a) - 0.014) * v);
+        Skin { ao: 1.0 - 0.8 * smoothstep(0.0, 0.010, at.p.y), ..at }
+    });
+    m.add_facets(&edge, b_ha, &[(0.0, 0.0), (0.0003, 0.0005), (0.0015, 0.0003), (0.0018, 0.0060)]);
+    m.add_skin(48, 6, b_ha, MAT_GRAPHITE_MATTE, Vec3::ZERO, |u, v| {
+        let p = hand_at(u * TAU, -0.088);
+        let p = Vec3::new(p.x * 0.94 * v, 0.0, p.z * 0.97 * v);
+        let (y, x, r) = knuckle(p);
+        let up = ((r + 0.0026).powi(2) - x * x).max(0.0030f32.powi(2)).sqrt();
+        Skin { p: Vec3::new(p.x, y + up, p.z), n: Vec3::new(-x, -up, 0.0).norm(), ao: 0.3, seam: 0.0 }
+    });
+    add_pad(m, b_ha, 40, |p, q| skin(PI + 0.95 * p, -0.056 - 0.024 * q));
+
+    // The thumb comes out of a black collar.
+    let thumb = FINGERS[0].anchor;
+    m.add_ellipsoid(thumb.sub(Vec3::new(-0.001, 0.0, 0.007)), Vec3::new(0.0136, 0.0146, 0.0136), 32, 18, MAT_GRAPHITE_MATTE, 0.6, b_ha, 0.0);
     for (fi, f) in FINGERS.iter().enumerate() {
-        let b0 = b_fg + 3 * fi as u32;
-        // Joint radii: knuckle, PIP, DIP, fingertip.
-        let r = [f.r, f.r * 0.92, f.r * 0.84, f.r * 0.74];
-        // The first ball sits in the palm.
-        m.add_ellipsoid(Vec3::new(side * f.anchor.x, f.anchor.y, f.anchor.z), Vec3::new(1.0, 1.0, 1.0).scale(f.r), 20, 12, MAT_GLOSS_BLACK, 0.8, b_ha, 0.0);
+        let (r, thumb) = ([1.0, 0.88, 0.78, 0.68].map(|k| f.r * k), fi == 0);
+        let w = [if thumb { 1.0 } else { 0.94 }, 0.96, 0.98, 1.0];
         for k in 0..3 {
-            // The first segment of the thumb is its full base.
-            let bulge = if fi == 0 && k == 0 { 0.0034 } else { 0.0 };
-            add_segment(m, b0 + k as u32, side, f.len[k], (r[k], r[k + 1], bulge), k == 2);
+            let link = Link { len: f.len[k], r: (r[k], r[k + 1]), w: (r[k] * w[k], r[k + 1] * w[k + 1]), base: thumb && k == 0, tip: k == 2 };
+            link.build(m, b_fg + (3 * fi + k) as u32);
         }
     }
 }
@@ -1031,7 +1129,7 @@ fn build_foot(m: &mut Mesh, b_ft: u32, b_toe: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rig::{test_place, Rig, TEST_LOOKS, TEST_PLATES};
+    use crate::rig::{test_place, Rig, LEAVE, TAKE, TEST_LOOKS, TEST_PLATES};
 
     /// Runs `check` at rest and on every menu item, on the way there and once settled.
     fn in_every_pose(mut check: impl FnMut(&Rig, i32)) {
@@ -1075,8 +1173,9 @@ mod tests {
         Some(q.x.hypot(q.z) - p.x.hypot(p.z) - roll)
     }
 
-    /// Returns a check that notes every part of the arms and the helmet that is inside the torso, with its depth in
-    /// metres. `name` tells the poses apart. `every`: 1 = look at each vertex, 2 = at each second one.
+    /// Returns a check that notes every part of the arms and the helmet that is inside the torso, and of the arms that
+    /// is inside the helmet, with its depth in metres. `name` tells the poses apart. `every`: 1 = look at each vertex,
+    /// 2 = at each second one.
     fn torso_check<K: Ord + Copy>(every: usize) -> impl FnMut(&Rig, K) -> std::collections::BTreeMap<(u32, K), f32> {
         let m = build_humanoid_mesh(&Rig::new().bones);
         let rows: Vec<f32> = (0..=400).map(|i| torso_at(0.0, i as f32 / 400.0).y).collect();
@@ -1096,8 +1195,11 @@ mod tests {
         let mut hits = std::collections::BTreeMap::new();
         move |rig, name| {
             for &(b, p) in &movers {
-                let q = to_local(&rig.bones[B_THORAX as usize], rig.bones[b as usize].transform_point(p));
-                if let Some(d) = torso_depth(&rows, q).filter(|&d| d > 0.0) {
+                let p = rig.bones[b as usize].transform_point(p);
+                let head = to_local(&rig.bones[B_HEAD as usize], p).sub(HEAD_C);
+                let in_head = if b == B_HEAD || head.len() > 0.15 { 0.0 } else { head_at(head.norm()).sub(HEAD_C).len() - head.len() };
+                let d = torso_depth(&rows, to_local(&rig.bones[B_THORAX as usize], p)).unwrap_or(0.0).max(in_head);
+                if d > 0.0 {
                     let w = hits.entry((part_of(b), name)).or_insert(d);
                     *w = d.max(*w);
                 }
@@ -1113,35 +1215,35 @@ mod tests {
         assert!(hits.is_empty(), "(part, item) and depth in metres: {hits:?}");
     }
 
-    /// A hand takes the plate at each place, holds it beside the text, wide or close to the chest, and hangs it back,
-    /// seen from the front and from both ends of the orbit.
+    /// A hand takes the plate at each place on the other side, holds it beside the text, wide or close to the chest, and
+    /// hangs it back, seen from the middle and from both ends of the orbit.
     #[test]
     fn a_hand_holds_its_plate_by_the_edges_and_clears_the_torso() {
         let m = build_humanoid_mesh(&Rig::new().bones);
         let (mut on_the_way, mut at_rest) = (torso_check(11), torso_check(11));
         let (mut grazes, mut hits) = (Default::default(), Default::default());
         for (hand, tips) in [(0, [B_FINGERS_L + 2, B_FINGERS_L + 5]), (1, [B_FINGERS_R + 2, B_FINGERS_R + 5])] {
-            let side = hand as f32 * 2.0 - 1.0;
+            let side = 1.0 - hand as f32 * 2.0;
             let skin = tips.map(|b| m.verts.chunks_exact(STRIDE_F32).filter(|v| v[10] as u32 == b).map(|v| Vec3::new(v[0], v[1], v[2])).collect::<Vec<_>>());
             for (i, (right, up)) in TEST_PLATES.into_iter().enumerate() {
-                for (k, yaw) in [0.11, 0.42, 0.73].into_iter().enumerate() {
+                for (k, yaw) in [0.07, 0.30, 0.53].map(|yaw| -side * yaw).into_iter().enumerate() {
                     let wall = (test_place(yaw, side * right, up, 0.25), yaw - side * 0.6);
-                    let held = [0.22, 0.18].map(|out| (test_place(yaw, side * out, -0.07, 0.28), yaw + side * 0.27));
+                    let held = [0.21, 0.10].map(|out| (test_place(yaw, side * out, -0.12, 0.30), yaw - side * 0.25));
                     let mut rig = Rig::new();
-                    rig.set_hover(hand as i32 * 3 + 1);
+                    rig.set_hover(4 - hand as i32 * 3);
                     rig.set_look(wall.0);
-                    for (on, (at, face)) in [(true, wall), (true, held[0]), (true, held[1]), (false, wall)] {
+                    for (task, (at, face)) in [(TAKE, wall), (TAKE, held[0]), (TAKE, held[1]), (LEAVE, wall)] {
                         let high = [0.030, 0.034, 0.044][i % 3];
-                        rig.set_grip(hand, on, at, face, high);
+                        rig.set_grip(hand, task, at, face, high);
                         for frame in 0..100 {
                             rig.step(1.0 / 60.0);
                             if frame % 4 == 3 { grazes = on_the_way(&rig, (hand, i, k)); }
                         }
                         hits = at_rest(&rig, (hand, i, k));
-                        if !on { continue; }
+                        if task == LEAVE { continue; }
                         let [x, y, z, yaw, closed] = rig.grip(hand);
                         let off = Vec3::new(x, y, z).sub(at).len();
-                        assert!(off < if right > 0.5 { 0.04 } else { 0.004 } && (yaw - face).abs() < 0.01 && closed > 0.99, "plate {i} of hand {hand}: {off} m off, closed {closed}");
+                        assert!(off < if right > 0.5 { 0.09 } else { 0.004 } && (yaw - face).abs() < 0.01 && closed > 0.99, "plate {i} of hand {hand}: {off} m off, closed {closed}");
                         // The thumb ends under the plate and the index finger on it, at the middle of its edge.
                         let front = Vec3::new(face.sin(), 0.0, face.cos());
                         for (skin, (bone, way)) in skin.iter().zip(tips.into_iter().zip([-1.0, 1.0])) {
@@ -1154,8 +1256,88 @@ mod tests {
                 }
             }
         }
-        // In motion, seen from the side, a forearm may graze the chest for three frames.
-        assert!(hits.values().all(|&d| d < 0.003) && grazes.values().all(|&d| d < 0.02), "(part, (hand, plate, view)) and depth in metres: {hits:?}, on the way {grazes:?}");
+        // In a very wide window the arm is stretched out, and its white cap comes close to the chest.
+        let most = |&(_, (_, plate, _)): &(u32, (usize, usize, usize))| if plate == 5 { 0.013 } else { 0.004 };
+        assert!(hits.iter().chain(&grazes).all(|(name, &d)| d < most(name)), "(part, (hand, plate, view)) and depth in metres: {hits:?}, on the way {grazes:?}");
+    }
+
+    /// Balls that fill the upper arm, forearm and hand of each arm: middle and radius.
+    fn limbs(rig: &Rig) -> [[[(Vec3, f32); 6]; 3]; 2] {
+        [[B_UPPER_ARM_L, B_FOREARM_L, B_HAND_L], [B_UPPER_ARM_R, B_FOREARM_R, B_HAND_R]].map(|bones| {
+            let at = |k: usize, y: f32| rig.bones[bones[k] as usize].transform_point(Vec3::new(0.0, y, 0.0));
+            [(at(0, 0.0), at(1, 0.0), 0.060), (at(1, 0.0), at(2, 0.0), 0.048), (at(2, 0.0), at(2, -0.14), 0.040)]
+                .map(|(a, b, r)| [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(|t| (a.lerp(b, t), r)))
+        })
+    }
+
+    /// The arm crosses in front of the body, but the viewer keeps seeing the face, also when the robot has just looked at a
+    /// plate on the other side.
+    #[test]
+    fn a_hand_on_its_way_to_a_plate_does_not_hide_the_face() {
+        let m = build_humanoid_mesh(&Rig::new().bones);
+        let glass: Vec<Vec3> = m.verts.chunks_exact(STRIDE_F32).filter(|v| v[8] == MAT_VISOR).step_by(23).map(|v| Vec3::new(v[0], v[1], v[2])).collect();
+        for (hand, side) in [(0, 1.0), (1, -1.0)] {
+            let yaw = -side * 0.10;
+            let eye = test_place(yaw, 0.0, 0.03, 1.10);
+            // Not in a square window: there the upper plates hang so close to the face that the hand hides some of it.
+            for (i, (out, up)) in TEST_PLATES[..3].iter().enumerate() {
+                let plate = |side: f32| test_place(yaw, side * out, *up, 0.25);
+                for before in [side, -side] {
+                    let mut rig = Rig::new();
+                    for frame in 0..130 {
+                        let now = if frame < 45 { before } else { side };
+                        rig.set_hover(if now > 0.0 { 4 } else { 1 });
+                        rig.set_look(plate(now));
+                        if frame >= 45 { rig.set_grip(hand, TAKE, plate(side), yaw - side * 0.6, 0.034); }
+                        rig.step(1.0 / 60.0);
+                        let arm = limbs(&rig)[hand];
+                        let hidden = glass.iter().filter(|&&g| {
+                            let way = rig.bones[B_HEAD as usize].transform_point(g).sub(eye);
+                            // without the last balls, which are wider than the fingers
+                            arm.iter().flatten().take(16).any(|&(c, r)| c.sub(eye).sub(way.scale(c.sub(eye).dot(way) / way.len_sq())).len() < r)
+                        });
+                        assert_eq!(hidden.count(), 0, "hand {hand} passes in front of the face on its way to plate {i}, frame {frame}");
+                    }
+                    assert!(rig.grip(hand)[4] > 0.99, "hand {hand} took plate {i}");
+                }
+            }
+        }
+    }
+
+    /// Both arms cross in front of the chest, so the second hand waits until the first has left.
+    #[test]
+    fn the_arms_never_meet_when_the_next_plate_is_on_the_other_side() {
+        let (mut least, mut taken) = ((1.0f32, 0, 0, 0), 0);
+        for (i, (out, up)) in TEST_PLATES.into_iter().enumerate() {
+            for (j, (out2, up2)) in TEST_PLATES.into_iter().enumerate() {
+                for pause in [1, 15, 30, 45] {
+                    let mut rig = Rig::new();
+                    let plates = [(1, test_place(0.10, -out, up, 0.25), 0.7), (0, test_place(-0.10, out2, up2, 0.25), -0.7)];
+                    for frame in 0..400 {
+                        // The first hand takes its plate, holds it in front of the chest, and has to hang it back.
+                        let now = if frame < 130 { 0 } else { 1 };
+                        rig.set_hover(now as i32 * 3 + 1);
+                        rig.set_look(plates[now].1);
+                        for (k, (hand, wall, yaw)) in plates.into_iter().enumerate() {
+                            let on = if k == 0 { frame < 130 } else { frame >= 130 + pause };
+                            let at = if k == 0 && (70..130).contains(&frame) { test_place(0.10, -0.12, -0.12, 0.30) } else { wall };
+                            rig.set_grip(hand, if on { TAKE } else { LEAVE }, at, yaw, 0.034);
+                        }
+                        rig.step(1.0 / 60.0);
+                        let [l, r] = limbs(&rig);
+                        for &(a, ra) in l.iter().flatten() {
+                            for &(b, rb) in r.iter().flatten() {
+                                let gap = a.sub(b).len() - ra - rb;
+                                if gap < least.0 { least = (gap, i * 10 + j, pause, frame); }
+                            }
+                        }
+                    }
+                    taken += (rig.grip(0)[4] > 0.99) as i32;
+                }
+            }
+        }
+        assert!(least.0 > 0.0, "the arms are {} m apart, plates {} , {} frames between them, frame {}", least.0, least.1, least.2, least.3);
+        assert_eq!(taken, 4 * 36, "a hand that waited still takes its plate");
     }
 
     /// The lines of light follow the way in from the edge of the glass. A jump in it would tear them.

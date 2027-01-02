@@ -461,6 +461,20 @@ impl Mesh {
         }
     }
 
+    /// Adds the mirror image in x of all that came after the vertex `v0` and the index `i0`, on the bones that `bone` names.
+    pub fn mirror(&mut self, v0: u32, i0: usize, bone: impl Fn(u32) -> u32) {
+        let shift = self.vertex_count() - v0;
+        for k in v0 as usize..(v0 + shift) as usize {
+            let mut v: [f32; STRIDE_F32] = self.verts[k * STRIDE_F32..(k + 1) * STRIDE_F32].try_into().unwrap();
+            (v[0], v[3], v[10]) = (-v[0], -v[3], bone(v[10] as u32) as f32);
+            self.verts.extend_from_slice(&v);
+        }
+        for k in (i0..self.indices.len()).step_by(3) {
+            let [a, b, c] = [0, 1, 2].map(|n| self.indices[k + n] + shift);
+            self.indices.extend_from_slice(&[a, c, b]);
+        }
+    }
+
     /// Bakes how much of its open sky each vertex loses to other body parts into the ambient
     /// occlusion channel. `bones` is the rest pose; a part never shades itself.
     pub fn occlude(&mut self, bones: &[Mat4], blockers: &[Blocker], part: impl Fn(u32) -> u32) {

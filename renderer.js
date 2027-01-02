@@ -295,6 +295,10 @@ float evalPanels(vec3 p, float boneF, float aa) {
     // Back: service hatch over a spine line.
     cut = abs(boxLine(p.xy - vec2(0.0, 0.082), vec2(0.064, 0.078), 0.024));
     cut = min(cut, segLine(p.xy, vec2(0.0, 0.004), vec2(0.0, -0.2)));
+  } else if (b == 14 || b == 17) {
+    // Back of the hand: four lines from the wrist, one to each knuckle.
+    float gap = mix(0.0052, 0.0212, smoothstep(0.010, 0.090, -p.y));
+    if (b == 14 ? p.x < 0.0 : p.x > 0.0) cut = abs(p.z - gap * (clamp(round(p.z / gap - 0.5), -2.0, 1.0) + 0.5));
   } else if (b == 18 || b == 23) {
     // Thigh: side seam below the hip ring.
     cut = segLine(p.zy, vec2(0.004, -0.136), vec2(0.004, -0.5));
@@ -898,7 +902,7 @@ export class HumanoidRenderer {
   }
 
   // lens: how far the figure stands from the middle of the page, in half pages.
-  // mist: hides the foot of the figure, see uMist. drawOver: draws last into the scene.
+  // mist: hides the foot of the figure, see uMist, up to this far in front of it (m). drawOver: draws last into the scene.
   // pulse: brightness of the lines of light in the visor. time: moves the film grain, in seconds.
   render(bones, pulse, time, { eye: camPos, target: camTarget, fov: fovDeg, lens, mist }, drawOver) {
     const gl = this.gl;
@@ -947,7 +951,7 @@ export class HumanoidRenderer {
     gl.uniform1f(this.uPbr.pulse, pulse);
     gl.uniform2f(this.uPbr.res, this.w, this.h);
     gl.uniform2fv(this.uPbr.lens, lens);
-    gl.uniform4f(this.uPbr.mist, ...mist, Math.hypot(...camPos.map((v, i) => v - camTarget[i])) - 0.15);
+    gl.uniform4f(this.uPbr.mist, mist[0], mist[1], mist[2], Math.hypot(...camPos.map((v, i) => v - camTarget[i])) - mist[3]);
     gl.uniform2f(this.uPbr.footL, bones[21 * 16 + 12], bones[21 * 16 + 14]);
     gl.uniform2f(this.uPbr.footR, bones[26 * 16 + 12], bones[26 * 16 + 14]);
     gl.activeTexture(gl.TEXTURE0);

@@ -204,8 +204,8 @@ button {
 }
 
 .spec.is-shown .spec-body { transition-delay: 200ms; }
-.spec.is-shown .spec-metrics { transition-delay: 290ms; }
-.spec.is-shown .spec-close { transition-delay: 380ms; }
+.spec.is-shown .spec-metrics { transition-delay: 380ms; }
+.spec.is-shown .spec-close { transition-delay: 470ms; }
 
 .spec-body {
   margin: 0.7em 0 0;

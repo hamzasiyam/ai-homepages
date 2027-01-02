@@ -261,7 +261,7 @@ describe("HumanoidRenderer", () => {
     return r;
   };
   const draw = (r, view, over = () => {}) => r.render(new Float32Array(BONE_COUNT * 16), 0.5, 1, view, over);
-  const view = { eye: [0, 1.5, 3], target: [0, 1, 0], fov: 30, lens: [0, 0], mist: [0, 0, 0] };
+  const view = { eye: [0, 1.5, 3], target: [0, 1, 0], fov: 30, lens: [0, 0], mist: [0, 0, 0, 0] };
 
   it("says so when the browser has no WebGL2", () => {
     assert.throws(() => make(null, 8, 0), /WebGL2 required/);
@@ -345,7 +345,7 @@ describe("HumanoidRenderer", () => {
 
   it("hides the foot of the figure in mist, and not the hands that come forward", () => {
     const gl = fakeGl(), r = make(gl, 8, 0);
-    draw(r, { ...view, mist: [0.1, 0.5, 1] });
+    draw(r, { ...view, mist: [0.1, 0.5, 1, 0.15] });
     near(gl.last("uniform4f", "uMist"), [0.1, 0.5, 1, Math.hypot(0.5, 3) - 0.15]);
   });
 
@@ -560,6 +560,21 @@ describe("menu", () => {
     near(page.plate(0), wall, 0.5); // it waits there for the hand
   });
 
+  it("takes a plate on the other side only after the first one hangs on its place again", async () => {
+    const page = await openPage();
+    page.words[0].fire("click", { detail: 1 });
+    page.run(120);
+    page.win.fire("keydown", { key: "Escape" });
+    page.words[4].fire("click", { detail: 1 });
+    let last; // where the first plate was before it faded out with the rest of the menu
+    for (let frame = 0; frame < 300 && !(frame && page.hasText()); frame++) {
+      page.run(1);
+      if (page.plate(0, "uState")[2] === 1) last = page.plate(0);
+    }
+    assert.ok(page.hasText());
+    near(last, [180, 365 - 200, 36], 2);
+  });
+
   it("moves the robot away from the text once it has the plate, and back to the middle", async () => {
     const page = await openPage();
     const aside = (run, frames) => { run(); page.run(frames); return page.gl.last("uniform2fv", "uLens")[0][0]; };
@@ -652,22 +667,60 @@ describe("camera", () => {
     near(yaw() - start, 0.75, 0.01);
   });
 
-  it("turns to the front for an open text, where the hands reach the plates, and lets it turn only a little", async () => {
+  it("steps aside without a jolt when the hand has the plate", async () => {
+    const page = await openPage(), lens = () => page.gl.last("uniform2fv", "uLens")[0][0];
+    page.words[0].fire("click", { detail: 1 });
+    let was = 0, pace = 0, jolt = 0;
+    for (let frame = 0; frame < 240; frame++) {
+      page.run(1);
+      [was, pace, jolt] = [lens(), lens() - was, Math.max(jolt, Math.abs(lens() - was - pace))];
+    }
+    near(was, 0.44, 1e-3);
+    assert.ok(jolt < 0.05 * was, `${jolt} half pages more in a frame than in the one before`);
+  });
+
+  it("turns gently to the side where the other hand reaches the plate, takes it there, and turns back in the end", async () => {
     const page = await openPage({ bustOnly: false });
     const turn = (way) => {
       page.byId.scene.fire("pointerdown", { clientX: 700, clientY: 300 });
       page.win.fire("pointermove", { clientX: 700 - way / 0.0075, clientY: 300 });
       page.win.fire("pointerup");
     };
-    const at = () => { page.run(240); const [x, , z] = page.eye(); return [Math.atan2(x, z), distance(page.eye())]; };
-    turn(2 * Math.PI + 3);
-    page.win.fire("keydown", { key: "Escape" });
+    const yaw = () => { const [x, , z] = page.eye(); return Math.atan2(x, z); };
+    const at = () => { page.run(240); return [yaw(), distance(page.eye())]; };
+    turn(2 * Math.PI + 2.2); // the robot shows its back
     for (let i = 0; i < 3; i++) page.byId.scene.fire("wheel", { deltaY: 300 });
+    page.words[4].fire("pointerenter");
+    let before = at()[0], pace = 0, fastest = 0, hardest = 0;
     page.words[4].fire("click", { detail: 1 });
-    near(at(), [0.42 + 0.055 + 0.25, 1.1], 0.01);
-    turn(-3);
-    near(at()[0], 0.42 + 0.055 - 0.25, 0.01);
+    for (let frame = 0; frame < 240; frame++) {
+      page.run(1);
+      const step = (yaw() - before + 3 * Math.PI) % (2 * Math.PI) - Math.PI; // rad in this frame
+      [fastest, hardest] = [Math.max(fastest, Math.abs(step)), Math.max(hardest, Math.abs(step - pace))];
+      assert.ok(!page.hasText() || Math.abs(yaw() + 0.5) < 0.03, `takes the plate at ${yaw()} rad`);
+      [before, pace] = [yaw(), step];
+    }
+    assert.ok(fastest < 2.3 / 60 && hardest < 0.008, `${fastest} rad in a frame, and ${hardest} more than in the one before`);
     assert.ok(page.hasText());
+    near(at(), [-0.5, 1.1], 0.01);
+    turn(3); // as far as the arm has room, and no further
+    near(at()[0], -0.1, 0.01);
+    page.words[4].fire("pointerleave");
+    page.win.fire("keydown", { key: "Escape" });
+    near(at()[0], 0.42, 0.01);
+  });
+
+  it("stays where the visitor turns it after the text has closed", async () => {
+    const page = await openPage();
+    page.words[4].fire("click", { detail: 1 });
+    page.run(240);
+    page.win.fire("keydown", { key: "Escape" });
+    page.byId.scene.fire("pointerdown", { clientX: 700, clientY: 300 });
+    page.run(200);
+    page.win.fire("pointermove", { clientX: 600, clientY: 300 });
+    page.run(240);
+    const [x, , z] = page.eye();
+    near(Math.atan2(x, z), 0.42 + 0.75, 0.01);
   });
 
   it("zooms with two fingers without turning, and orbits on with the one that stays", async () => {
@@ -760,7 +813,8 @@ describe("camera", () => {
     assert.equal(tall.gl.last("uniform4f", "uMist")[2], 1);
     tall.words[0].fire("click", { detail: 1 });
     tall.run(240);
-    near(tall.gl.last("uniform4f", "uMist"), [0.02, 0.36, 1], 1e-3); // under the robot, behind the text
+    // Under the robot, behind the text, and over the hand that has the plate.
+    near(tall.gl.last("uniform4f", "uMist"), [0.02, 0.36, 1, distance(tall.eye()) - 0.5], 1e-3);
   });
 });
 
