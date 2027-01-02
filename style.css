@@ -1,7 +1,14 @@
-/* Lab in Heaven: black, white, and cool architectural grey, in one typeface.
-   The menu words and the title are drawn by words.js where their text stands here. */
+/* Lab in Heaven: black, white, and cool architectural grey.
+   The menu and the title are drawn by words.js where their text stands here. */
 
-/* Jost, Latin subset, weights 100 to 900. Licence: fonts/OFL.txt */
+/* Menu and titles: Michroma, only its signs, figures and capitals. Texts: Jost, Latin subset, weights 100 to 900.
+   Licence of both: fonts/OFL.txt */
+@font-face {
+  font-family: "Michroma";
+  src: url("./fonts/michroma.woff2") format("woff2");
+  font-display: swap;
+}
+
 @font-face {
   font-family: "Jost";
   src: url("./fonts/jost.woff2") format("woff2");
@@ -13,7 +20,7 @@
   --bg: #f4f5f7;
   --ink: #1a1a1c; /* the black of the visor */
   --margin: clamp(24px, 4.5vw, 96px);
-  --word: clamp(24px, 2.6 * min(1vw, 1.9vh), 96px); /* a fixed share of the robot: viewAt in main.js has the same 1.9 */
+  --word: clamp(10px, 1.04 * min(1vw, 1.9vh), 38px); /* a fixed share of the robot: viewAt in main.js has the same 1.9 */
 }
 
 *,
@@ -60,14 +67,15 @@ button {
   cursor: grabbing;
 }
 
-/* Three words on each side, on a ring around the robot: --in is how far a word stands in from the margin. */
+/* Three plates on each side, on a ring around the robot: --in is how far a plate stands in from the margin. */
 .menu-rail {
   position: fixed;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 17vh;
+  gap: calc(28.4vh - 3.95em);
+  font-size: var(--word);
   z-index: 10;
   pointer-events: none;
 }
@@ -85,10 +93,7 @@ button {
 .menu-item {
   --in: min(4.5vw, 9vh);
   display: block;
-  margin: 0 calc(var(--in) - 0.3em);
-  padding: 0.5em 0.3em;
-  font-size: var(--word);
-  line-height: 1.3;
+  margin: 0 var(--in);
   pointer-events: auto;
 }
 
@@ -98,8 +103,19 @@ button {
 
 .item-label,
 .spec-title {
+  font-family: "Michroma", "Jost", sans-serif;
   font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   white-space: nowrap;
+}
+
+/* The size of a plate */
+.item-label {
+  display: block;
+  width: 16.9em;
+  line-height: 3.95em;
+  text-align: center;
 }
 
 .has-words .item-label,
@@ -107,7 +123,7 @@ button {
   color: transparent;
 }
 
-/* A raised word already answers the keyboard: it steps forward and the others turn white. */
+/* A plate already answers the keyboard: it steps forward and turns black. */
 .has-words .menu-item:focus-visible {
   outline: none;
 }
@@ -165,7 +181,7 @@ button {
 
 .spec-title {
   margin: 0;
-  font-size: min(3.1em, 4.8vw);
+  font-size: min(1.9em, 2.9vw); /* the longest one is as wide as the text */
   line-height: 1.25;
 }
 
@@ -268,24 +284,24 @@ button {
 @media (max-aspect-ratio: 9/10) {
   :root {
     --margin: clamp(20px, 6vw, 64px);
-    --word: clamp(20px, 5.4vw, 40px);
+    --word: min(2.65vw, 20px); /* two plates side by side */
   }
 
   .menu-rail {
     top: auto;
     bottom: 5vh;
-    gap: 1.2vh;
+    gap: 1.4vh;
     transform: none;
   }
 
-  /* Only the lower part of the ring is free here. */
-  .menu-item:nth-child(1) { --in: 0px; }
-  .menu-item:nth-child(2) { --in: 2vw; }
-  .menu-item:nth-child(3) { --in: 7vw; }
+  .menu-left { left: 4vw; }
+  .menu-right { right: 4vw; }
+  .menu-item { --in: 0px; }
+  .item-label { width: 16.4em; }
 
   .spec,
   .spec.is-left {
-    top: 40%;
+    top: 42%;
     right: var(--margin);
     bottom: 0;
     left: var(--margin);
@@ -296,7 +312,7 @@ button {
   }
 
   .spec-title {
-    font-size: clamp(30px, 9vw, 60px);
+    font-size: clamp(20px, 6vw, 40px);
   }
 }
 

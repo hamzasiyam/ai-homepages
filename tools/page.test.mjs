@@ -11,7 +11,7 @@ const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url));
 const HTML = String(read("index.html")), CSS = String(read("style.css")), MAIN = String(read("main.js"));
 const ROBOT = HTML.match(/window\.robot = fetch\("\.\/([^"]+)"\)/)[1], WASM = read(ROBOT);
 const LABELS = [...HTML.matchAll(/class="item-label">([^<]+)</g)].map((m) => m[1]);
-const EM = 128; // texture pixels per em in words.js
+const EM = 64; // texture pixels per em in words.js
 
 const near = (got, want, tol = 1e-5) =>
   [].concat(want).forEach((w, i) => assert.ok(Math.abs([].concat(got)[i] - w) <= tol, `${got} is not ${want}`));
@@ -51,15 +51,17 @@ function fakeGl({ links = true, log = "" } = {}) {
 }
 
 // A 2D canvas that draws each letter as a disc, so the true distance to the outline is known.
-const LETTER = 64, RADIUS = 27, MIDDLE = 40; // px: width, size, height over the baseline
+const LETTER = 48, RADIUS = 20, CAPITAL = 48; // px: width, size, height of a letter
 function fakeCanvas({ noise = 0 } = {}) {
   const discs = [], texts = [], size = { width: 300, height: 150 }, canvas = {};
+  const plain = { font: "10px sans-serif", letterSpacing: "0px" };
+  const step = () => LETTER + parseFloat(ctx.letterSpacing);
   const ctx = {
-    canvas, discs, texts, font: "10px sans-serif",
-    measureText: (t) => ({ width: LETTER * t.length, fontBoundingBoxAscent: 137, fontBoundingBoxDescent: 48 }),
+    canvas, discs, texts, ...plain,
+    measureText: (t) => ({ width: step() * t.length, actualBoundingBoxAscent: CAPITAL }),
     fillText(t, x, y) {
       texts.push([t, x, y, ctx.font]);
-      [...t].forEach((_, k) => discs.push([x + LETTER * (k + 0.5), y - MIDDLE]));
+      [...t].forEach((_, k) => discs.push([x + step() * k + LETTER / 2, y - CAPITAL / 2]));
     },
     getImageData(_x, _y, w, h) {
       const data = new Uint8ClampedArray(w * h * 4).fill(noise);
@@ -76,7 +78,7 @@ function fakeCanvas({ noise = 0 } = {}) {
   for (const side of ["width", "height"]) {
     Object.defineProperty(canvas, side, {
       get: () => size[side],
-      set(v) { size[side] = v; ctx.font = "10px sans-serif"; discs.length = 0; }, // as in a browser
+      set(v) { size[side] = v; Object.assign(ctx, plain); discs.length = 0; }, // as in a browser
     });
   }
   canvas.getContext = () => ctx;
@@ -132,7 +134,7 @@ async function openPage({ bustOnly, width = 1536, height = 730, search = "", sta
     body, documentElement: root, hidden: false, fonts: { load: () => font },
     getElementById: (id) => byId[id] ?? null,
     querySelectorAll: (q) => ({ ".menu-rail": rails, ".menu-item": words })[q],
-    createElement: (tag) => (tag === "canvas" ? fakeCanvas({ noise }) : new Element(page)),
+    createElement: (tag) => (tag === "canvas" ? page.canvas = fakeCanvas({ noise }) : new Element(page)),
   });
   Object.assign(win, {
     innerWidth: width, innerHeight: height, devicePixelRatio: 1,
@@ -141,7 +143,7 @@ async function openPage({ bustOnly, width = 1536, height = 730, search = "", sta
   });
   Object.assign(globalThis, {
     window: win, document: doc,
-    getComputedStyle: (e) => ({ fontWeight: "400", fontFamily: "Jost", fontSize: e === byId["spec-title"] ? "60px" : "36px" }),
+    getComputedStyle: (e) => ({ fontWeight: "400", fontFamily: "Michroma", letterSpacing: "3.6px", fontSize: e === byId["spec-title"] ? "60px" : "36px" }),
     requestAnimationFrame: (fn) => { next = fn; },
     setTimeout: (fn, ms, ...args) => {
       page.delays.push(ms);
@@ -175,11 +177,11 @@ async function openPage({ bustOnly, width = 1536, height = 730, search = "", sta
         fn(now);
       }
     },
-    // What the scene was last told: the way the head faces, the camera, and the place or ink of word i.
+    // What the scene was last told: the way the head faces, the camera, and the place or state of plate i.
     face: () => gl.last("bufferSubData", "UNIFORM_BUFFER")[1].slice(7 * 16 + 8, 7 * 16 + 11),
     eye: () => gl.last("uniform3fv", "uCamPos")[0],
     share: () => byId.scene.width / width, // of the full resolution
-    word: (i, what = "uWord") => gl.of("uniform3f").filter((c) => c[0] === what).slice(-LABELS.length)[i].slice(1),
+    plate: (i, what = "uWord") => gl.calls.filter((c) => c[1] === what).slice(-LABELS.length)[i].slice(2),
   });
 }
 
@@ -333,6 +335,8 @@ describe("HumanoidRenderer", () => {
     assert.deepEqual(drawn, ["3 from 24", "6 from 0", "3 from 24", "3 from 24", "3 from 24"]);
     const order = gl.calls.map((c) => c[0]).filter((n) => ["drawElements", "words", "blitFramebuffer"].includes(n));
     assert.deepEqual(order.slice(-3), ["drawElements", "words", "blitFramebuffer"]);
+    const textures = gl.calls.slice(0, gl.calls.findIndex((c) => c[0] === "words")).filter((c) => /Texture$/.test(c[0]));
+    assert.deepEqual(textures.slice(-2), [["activeTexture", "TEXTURE1"], ["bindTexture", "TEXTURE_CUBE_MAP", r.hall]], "the plates mirror it");
     assert.equal(gl.of("drawArrays").length, 3); // backdrop, bright parts and finish, no mist
   });
 
@@ -366,14 +370,15 @@ describe("Words", () => {
   const make = (texts, options) => {
     const canvas = fakeCanvas(options), gl = fakeGl();
     globalThis.document = { createElement: () => canvas };
-    return { gl, canvas, ctx: canvas.getContext(), words: new Words(gl, texts, ["400", "Jost"], Words.start(gl)) };
+    return { gl, canvas, ctx: canvas.getContext(), words: new Words(gl, texts, ["400", "Michroma", 0.125], Words.start(gl)) };
   };
-  const pose = (more) => ({ left: true, x: 300, y: 200, em: 36, turn: 0, rise: 0, ink: 1, ...more });
+  const pose = (more) => ({ left: true, x: 300, y: 200, em: 14, half: [8.45, 1.975], turn: 0, rise: 0, glass: 0, fly: 0, ...more });
 
-  it("draws every text in the given font, also after the canvas got its size", () => {
+  it("draws every text in the given font and spacing, also after the canvas got its size", () => {
     const { words, ctx } = make(["ab", "abc"]);
-    assert.deepEqual(ctx.texts.map(([t, , , font]) => [t, font]), [["ab", "400 128px Jost"], ["abc", "400 128px Jost"]]);
-    assert.deepEqual(words.widths, [1, 1.5]);
+    assert.deepEqual(ctx.texts.map(([t, , , font]) => [t, font]), [["ab", "400 64px Michroma"], ["abc", "400 64px Michroma"]]);
+    assert.equal(ctx.letterSpacing, "8px");
+    near(words.widths, [2 * 0.75 + 0.125, 3 * 0.75 + 2 * 0.125]); // no space after the last letter
     assert.equal(words.ready, true);
   });
 
@@ -392,21 +397,14 @@ describe("Words", () => {
     assert.ok(off < 0.6, `off by ${off} px`);
   });
 
-  it("puts the middle of each word and of its line of text at 0, 0", () => {
-    const { words, canvas, ctx } = make(["a", "abc"]);
-    words.cells.forEach(([x, y], i) => {
-      const [text, left, baseline] = ctx.texts[i];
-      near([x * canvas.width, y * canvas.height], [left + LETTER * text.length / 2, baseline - (137 - 48) / 2], 1e-6);
-    });
-  });
-
-  it("leaves room around a word: its cell reaches neither the edge nor the next row", () => {
-    const { words, canvas, ctx } = make(["abc", "a"]);
+  it("puts the middle of each word at 0, 0, with room around it and no letter of another word", () => {
+    const { gl, words, canvas, ctx } = make(["abc", "a"]), [halfW, halfH] = gl.last("uniform2f", "uText");
     words.cells.forEach(([x, y, sx, sy], i) => {
-      const half = words.widths[i] / 2, top = (y + words.top * sy) * canvas.height, low = (y + words.low * sy) * canvas.height;
-      assert.ok((x - half * sx) * canvas.width >= 80, "no room at the left");
-      const rows = ctx.discs.filter(([, cy]) => cy > top && cy < low);
-      assert.equal(rows.length, ctx.texts[i][0].length, "letters of another word in the cell");
+      const at = ([cx, cy]) => [(cx / canvas.width - x) / sx, (cy / canvas.height - y) / sy]; // em from the middle
+      const inside = ctx.discs.map(at).filter(([, up]) => Math.abs(up) < halfH);
+      assert.equal(inside.length, ctx.texts[i][0].length);
+      near([inside[0][0] + inside.at(-1)[0], inside[0][1]], [0, 0], 1e-6);
+      assert.ok(words.widths[i] / 2 + 0.25 <= halfW && CAPITAL / EM / 2 + 0.25 <= halfH, "no room");
     });
   });
 
@@ -415,29 +413,16 @@ describe("Words", () => {
     assert.equal(make(["a"], { noise: 7 }).words.ready, true); // a little noise is fine
   });
 
-  it("draws all shadows before the letters, and leaves blending off", () => {
-    const { gl, words } = make(["a", "b"]);
+  it("tells the shader the state of each plate, skips one that is gone, and leaves blending off", () => {
+    const { gl, words } = make(["a", "b", "c"]);
     gl.calls.length = 0;
-    words.draw([800, 600], [400, 300, 900], [pose(), pose({ left: false })]);
-    assert.equal(gl.of("drawArrays").length, 4);
-    const passes = gl.calls.filter((c) => ["uShadow", "uInk"].includes(c[1])).map((c) => c[1]);
-    assert.deepEqual(passes, ["uShadow", "uShadow", "uInk", "uInk"]);
-    assert.deepEqual(gl.calls.at(-1), ["disable", "BLEND"]);
-  });
-
-  it("fills the black from the side of the robot", () => {
-    const { gl, words } = make(["a", "b"]);
-    words.draw([800, 600], [400, 300, 900], [pose(), pose({ left: false })]);
-    const [left, right] = gl.of("uniform3f").filter((c) => c[0] === "uInk");
-    near(left.slice(2), [0.25, -2]);
-    near(right.slice(2), [-0.25, 2]);
-  });
-
-  it("skips a word that is back in the wall", () => {
-    const { gl, words } = make(["a", "b"]);
-    gl.calls.length = 0;
-    words.draw([800, 600], [400, 300, 900], [pose({ rise: -1 }), pose({ rise: 1 })]);
+    words.draw([800, 600], [400, 300, 900], new Float32Array(16), [pose({ rise: 1, glass: 1 }), pose({ rise: -1 }), pose({ left: false, rise: -0.5 })]);
     assert.equal(gl.of("drawArrays").length, 2);
+    const [near1, half2] = gl.of("uniform4f").filter((c) => c[0] === "uState").map((c) => c.slice(1));
+    near(near1, [1, 0, 1, 0.78]); // black, still a plate, robot to the right, over the wall
+    near(half2, [0, 0, -1, 0]);
+    assert.deepEqual(gl.of("uniform1f").filter((c) => c[0] === "uShow").map((c) => c[1]), [1, 0.5]);
+    assert.deepEqual(gl.calls.at(-1), ["disable", "BLEND"]);
   });
 });
 
@@ -467,6 +452,7 @@ describe("menu", () => {
   it("has the same six titles in index.html and main.js, each with a text and four rows", async () => {
     const page = await openPage();
     assert.equal(LABELS.length, 6);
+    assert.deepEqual(page.canvas.getContext().texts.map(([t]) => t), LABELS.map((l) => l.toUpperCase())); // michroma.woff2 has only capitals
     page.words.forEach((word, i) => {
       word.fire("click", { detail: 1 });
       assert.equal(page.byId["spec-title"].textContent, LABELS[i]);
@@ -488,7 +474,7 @@ describe("menu", () => {
   it("holds the robot's pose on the way to the next word, then lets go without a jump", async () => {
     const page = await openPage();
     const shoulder = () => page.gl.last("bufferSubData", "UNIFORM_BUFFER")[1].slice(12 * 16 + 12, 12 * 16 + 15);
-    const others = () => page.word(4, "uInk")[0]; // 0 while the robot is on a word of the left side, 1 when it lets go
+    const black = () => LABELS.map((_, i) => page.plate(i, "uState")[0]); // 1 = the plate that the robot looks at
     page.words[0].fire("pointerenter");
     page.run(200);
     for (const i of [0, 1, 2, 1, 0]) {
@@ -496,7 +482,7 @@ describe("menu", () => {
       page.run(6);
       page.words[i].fire("pointerleave");
       page.run(15); // 0.25 s between two words
-      near(others(), 0, 0.01);
+      near(black(), LABELS.map((_, k) => +(k === i)), 0.06);
     }
     let worst = 0;
     for (let i = 0; i < 200; i++) {
@@ -504,7 +490,7 @@ describe("menu", () => {
       page.run(1);
       worst = Math.max(worst, Math.hypot(...shoulder().map((v, k) => v - at[k])));
     }
-    near(others(), 1, 0.01);
+    near(black(), [0, 0, 0, 0, 0, 0], 0.01);
     assert.ok(worst < 0.01, `the shoulder jumps ${worst} m in one frame`);
   });
 
@@ -515,21 +501,29 @@ describe("menu", () => {
     assert.ok(asleep > 0 && asleep < 0.5 && awake > 0.6 && awake <= 1, `asleep ${asleep}, awake ${awake}`);
   });
 
-  it("fills the words with black from the robot's side", async () => {
+  it("lifts the plate under the pointer and turns it black, and leaves the others white on the wall", async () => {
     const page = await openPage();
-    page.run(60);
-    LABELS.forEach((_, i) => assert.equal(Math.sign(page.word(i, "uInk")[1]), i < 3 ? 1 : -1, LABELS[i]));
+    for (const at of [1, 5]) {
+      page.words[at].fire("pointerenter");
+      page.run(90);
+      LABELS.forEach((_, i) => {
+        near(page.plate(i, "uState"), [i === at ? 1 : 0, 0, i < 3 ? 1 : -1, i === at ? 0.78 : 0], 0.01);
+        near(page.plate(i, "uShow"), 1);
+      });
+    }
+    near(page.plate(1, "uHalf")[0], [160 / 36 / 2, 48 / 36 / 2]); // the size of its HTML label
   });
 
   it("opens on a click: the menu rests, Back has the focus, and the word lands on its title", async () => {
     const page = await openPage();
     page.run(60);
-    near(page.word(4), [1536 - 180, 365, 36], 0.01); // where its HTML text stands
+    near(page.plate(4), [1536 - 180, 365, 36], 0.01); // where its HTML text stands
     page.words[4].fire("click", { detail: 1 });
     assert.ok(page.isOpen() && !page.byId.spec.inert && page.rails.every((r) => r.inert));
     assert.equal(page.focused, page.byId["spec-close"]);
     page.run(240);
-    near(page.word(0), [1000 + 8 * 0.5 * 60 / 2, 225, 60], 0.01); // the only word left: left edge and middle of the title
+    near(page.plate(0), [1000 + (8 * 0.75 + 7 * 0.1) * 60 / 2, 225, 60], 0.01); // the only word left: left edge and middle of the title
+    near(page.plate(0, "uState"), [0, 1, -1, 0], 0.01); // without its plate, which comes back white
   });
 
   it("moves the robot away from the text, and back to the middle", async () => {
@@ -784,15 +778,15 @@ describe("start", () => {
   it("starts all shaders before it waits for the robot, and waits for them after it", async () => {
     const page = await openPage();
     const order = page.gl.calls.map((c) => c[0]), robot = order.indexOf("robot");
-    assert.equal(order.slice(0, robot).filter((name) => name === "linkProgram").length, 7);
+    assert.equal(order.slice(0, robot).filter((name) => name === "linkProgram").length, 6);
     assert.ok(robot < order.findIndex((name) => name.startsWith("getProgram")));
     assert.equal(page.loads, 1);
   });
 
-  it("asks early for the files that are found late, and only for those", () => {
+  it("asks early for the files of the first view that are found late, and only for those", () => {
     const early = [...HTML.matchAll(/<link rel="(?:module)?preload" href="\.\/([^"]+)"/g)].map((m) => m[1]);
     const late = [...MAIN.matchAll(/from "\.\/([^"]+)"/g), ...CSS.matchAll(/url\("\.\/([^"]+)"\)/g)].map((m) => m[1]);
-    assert.deepEqual(early.sort(), late.sort());
+    assert.deepEqual(early.sort(), late.filter((name) => name !== "fonts/jost.woff2").sort()); // only the texts need that one
     assert.ok(HTML.indexOf("window.robot") < HTML.indexOf('rel="stylesheet"'), "a script waits for the style sheets before it");
   });
 

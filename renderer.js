@@ -24,7 +24,7 @@ const BONE_AT = `mat4 boneAt(float bone) {
 // averages what the eye sees, so black limbs keep clean edges against the white hall, and the
 // format needs no extension.
 export const ENCODE = `vec3 encode(vec3 c) { return sqrt(c / (1.0 + c)); }`;
-const DECODE = `vec3 decode(vec3 e) { return e * e / max(1.0 - e * e, 1e-3); }`;
+export const DECODE = `vec3 decode(vec3 e) { return e * e / max(1.0 - e * e, 1e-3); }`;
 
 // Toward the key light: 68 degrees to the right, 48 up.
 const KEY = [0.6204, 0.7431, 0.2507];

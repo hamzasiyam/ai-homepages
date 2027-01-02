@@ -86,7 +86,7 @@ const initialTargetY = anyView && params.has("ty") ? parseFloat(params.get("ty")
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
-// The scene draws the menu words raised from its wall. Their HTML text is transparent then, and stays
+// The scene draws the menu, plates with a word each. The HTML text is transparent then, and stays
 // for the layout, the pointer, and screen readers. It shows when the scene cannot draw them.
 function sceneHasWords(on) {
   document.body.classList.toggle("has-words", on);
@@ -107,7 +107,7 @@ async function boot() {
   const title = document.getElementById("spec-title");
   const closeButton = document.getElementById("spec-close");
 
-  const { fontWeight, fontFamily } = getComputedStyle(labels[0]);
+  const { fontWeight, fontFamily, fontSize, letterSpacing } = getComputedStyle(labels[0]);
   const fontReady = document.fonts.load(`${fontWeight} 1em ${fontFamily}`).catch(() => {});
 
   // The browser builds the shaders while the robot loads.
@@ -136,7 +136,8 @@ async function boot() {
 
   // A slow font must not hold back the robot for long.
   await Promise.race([fontReady, new Promise((ok) => setTimeout(ok, 2500))]);
-  const words = new Words(renderer.gl, labels.map((l) => l.textContent), [fontWeight, fontFamily], wordShaders);
+  const words = new Words(renderer.gl, labels.map((l) => l.textContent.toUpperCase()),
+    [fontWeight, fontFamily, parseFloat(letterSpacing) / parseFloat(fontSize)], wordShaders);
   sceneHasWords(words.ready);
   renderer.load(verts, indices);
 
@@ -300,7 +301,7 @@ async function boot() {
   const glide = (list, key, goal, rate, dt) => {
     list[key] += (goal - list[key]) * (shotMode || !view ? 1 : 1 - Math.exp(-dt * rate));
   };
-  const poses = labels.map((_, i) => ({ left: i < 3, x: 0, y: 0, em: 1, turn: 0, rise: -1, ink: 0, fly: 0 }));
+  const poses = labels.map((_, i) => ({ left: i < 3, x: 0, y: 0, em: 1, half: [0, 0], turn: 0, rise: -1, glass: 0, fly: 0 }));
 
   function moveCamera(dt, time) {
     const side = active < 0 ? 0 : active < 3 ? -1 : 1;
@@ -323,8 +324,9 @@ async function boot() {
     const to = title.getBoundingClientRect();
     poses.forEach((w, i) => {
       const on = i === active;
-      glide(w, "rise", openIdx >= 0 ? (on ? 0 : -1) : on ? 1 : active >= 0 ? -0.5 : 0, 8, dt);
-      glide(w, "ink", on || active < 0 ? 1 : 0, 7, dt);
+      glide(w, "rise", openIdx >= 0 ? (on ? 0 : -1) : on ? 1 : 0, 8, dt);
+      if (w.fly > 0.99) w.glass = 0; // the plate is gone, and comes back white
+      else glide(w, "glass", on ? 1 : 0, 9, dt);
       glide(w, "fly", i === openIdx ? 1 : 0, 7, dt);
       const f = w.fly * w.fly * (3 - 2 * w.fly);
       const from = labels[i].getBoundingClientRect();
@@ -333,6 +335,7 @@ async function boot() {
       w.x = x + (to.left + words.widths[i] * titleEm / 2 - x) * f;
       w.y = y + (to.top + to.height / 2 - y) * f;
       w.em = labelEm + (titleEm - labelEm) * f;
+      w.half = [from.width / 2 / labelEm, from.height / 2 / labelEm];
       w.turn = (tall ? 0.4 : 0.85) * (1 - 2 * x / W) * (1 - f); // along a round wall, so perspective slants it
     });
   }
@@ -405,7 +408,7 @@ async function boot() {
 
     // The words run back to a point behind the figure, seen from where the viewer leans.
     const from = [W / 2 * (1 + lens[0] + 0.3 * lean[0]), H / 2 * (1 - lens[1] + 0.3 * lean[1]), H / 2 / Math.tan(view.fov * Math.PI / 360)];
-    renderer.render(bones(), ex.engine_pulse(eng), time, view, () => words.ready && words.draw([W, H], from, poses));
+    renderer.render(bones(), ex.engine_pulse(eng), time, view, () => words.ready && words.draw([W, H], from, renderer.view, poses));
 
     if (shotMode) {
       if (params.get("upload")) {
