@@ -159,6 +159,27 @@ impl Mat4 {
         )
     }
 
+    /// Turns toward the rotation of `to` by the share `t`, and moves the origin along.
+    pub fn blend(self, to: Self, t: f32) -> Self {
+        let axis = |m: &Self, i: usize| Vec3::new(m.m[i], m.m[i + 1], m.m[i + 2]);
+        let (mut spin, mut trace) = (Vec3::ZERO, 0.0);
+        for i in [0, 4, 8] {
+            spin = spin.add(axis(&self, i).cross(axis(&to, i)));
+            trace += axis(&self, i).dot(axis(&to, i));
+        }
+        let (k, a) = (spin.norm(), t * (0.5 * spin.len()).atan2(0.5 * (trace - 1.0)));
+        let turn = |v: Vec3| v.scale(a.cos()).add(k.cross(v).scale(a.sin())).add(k.scale(k.dot(v) * (1.0 - a.cos())));
+        Self::from_basis(axis(&self, 12).lerp(axis(&to, 12), t), turn(axis(&self, 0)), turn(axis(&self, 4)), turn(axis(&self, 8)))
+    }
+
+    /// Inverse of a rigid matrix.
+    pub fn inverse(self) -> Self {
+        let m = self.m;
+        let row = |i: usize| Vec3::new(m[i], m[i + 4], m[i + 8]);
+        let back = |i: usize| -(m[i] * m[12] + m[i + 1] * m[13] + m[i + 2] * m[14]);
+        Self::from_basis(Vec3::new(back(0), back(4), back(8)), row(0), row(1), row(2))
+    }
+
     pub fn from_basis(pos: Vec3, right: Vec3, up: Vec3, fwd: Vec3) -> Self {
         Self {
             m: [

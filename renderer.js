@@ -113,17 +113,10 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.9999, 1.0);
 }`;
 
-const SKY_FS = `#version 300 es
-precision highp float;
-in vec2 vUv;
-uniform vec2 uResolution;
+// The backdrop at p, -1..1 over the page
+const SKY = `uniform vec2 uResolution;
 uniform vec2 uLens;  // where the figure stands on the page: its light moves along
-uniform vec3 uMist;  // height where the mist is full, height where it starts, strength; 0 = plain backdrop
-out vec4 outColor;
-${ENCODE}
-
-void main() {
-  vec2 p = vUv * 2.0 - 1.0;
+vec3 sky(vec2 p) {
   float aspect = uResolution.x / max(uResolution.y, 1.0);
   vec2 pa = vec2((p.x - uLens.x) * aspect, p.y - uLens.y);
 
@@ -140,10 +133,16 @@ void main() {
 
   // Soft vertical luminous architectural chamber bay behind figure
   float pillar = exp(-pa.x * pa.x * 2.2) * smoothstep(-0.75, 0.30, p.y);
-  bg += vec3(0.042) * pillar;
-
-  outColor = vec4(encode(bg), uMist.z > 0.0 ? uMist.z * (1.0 - smoothstep(uMist.x, uMist.y, p.y)) : 1.0);
+  return bg + vec3(0.042) * pillar;
 }`;
+
+const SKY_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+${ENCODE}
+${SKY}
+void main() { outColor = vec4(encode(sky(vUv * 2.0 - 1.0)), 1.0); }`;
 
 const PBR_VS = `#version 300 es
 precision highp float;
@@ -220,10 +219,12 @@ uniform vec2 uFootL;
 uniform vec2 uFootR;
 uniform highp sampler2DShadow uShadowMap;
 uniform samplerCube uHall; // see HALL_FS
+uniform vec4 uMist; // on a tall page: height where it is full, height where it starts, strength, distance where it is full
 
 out vec4 outColor;
 ${ENCODE}
 ${DECODE}
+${SKY}
 
 const float PI = 3.14159265359;
 
@@ -294,9 +295,6 @@ float evalPanels(vec3 p, float boneF, float aa) {
     // Back: service hatch over a spine line.
     cut = abs(boxLine(p.xy - vec2(0.0, 0.082), vec2(0.064, 0.078), 0.024));
     cut = min(cut, segLine(p.xy, vec2(0.0, 0.004), vec2(0.0, -0.2)));
-  } else if (b == 13 || b == 16) {
-    // Forearm: shell split along the underside.
-    if (p.z < 0.0) cut = segLine(p.xy, vec2(0.0, -0.122), vec2(0.0, -0.3));
   } else if (b == 18 || b == 23) {
     // Thigh: side seam below the hip ring.
     cut = segLine(p.zy, vec2(0.004, -0.136), vec2(0.004, -0.5));
@@ -351,6 +349,10 @@ float capLine() {
 }
 
 void main() {
+  // Mist hides the foot of the figure. A hand that comes forward comes out of it.
+  vec2 page = gl_FragCoord.xy / uResolution * 2.0 - 1.0;
+  float mist = uMist.z * (1.0 - smoothstep(uMist.x, uMist.y, page.y)) * smoothstep(uMist.w - 0.10, uMist.w, 1.0 / gl_FragCoord.w);
+
   vec3 N = normalize(vWorldN);
   vec3 V = normalize(uCamPos - vWorldPos);
   float NdotV = max(dot(N, V), 0.001);
@@ -395,7 +397,7 @@ void main() {
     shadow = mix(shadow, 1.0, 0.10 + 0.75 * smoothstep(0.4, 1.7, dist));
     vec3 col = floorBase * (1.0 - etch) * mix(0.64, 1.0, shadow) * (1.0 - contact);
     // Far floor dissolves into the backdrop behind it: a cyclorama has no horizon line.
-    outColor = vec4(encode(col), 1.0 - smoothstep(2.4, 9.8, dist));
+    outColor = vec4(encode(col), (1.0 - smoothstep(2.4, 9.8, dist)) * (1.0 - mist));
     return;
   }
 
@@ -497,11 +499,11 @@ void main() {
   if (uMirror < 0.0) {
     float hFade = exp(vWorldPos.y * 1.38);
     float alpha = clamp(hFade * 0.27, 0.0, 0.27);
-    outColor = vec4(encode(color * 0.90), alpha);
+    outColor = vec4(encode(color * 0.90), alpha * (1.0 - mist));
     return;
   }
 
-  outColor = vec4(encode(color), 1.0);
+  outColor = vec4(mix(encode(color), encode(sky(page)), mist), 1.0);
 }`;
 
 const POST_FS = `#version 300 es
@@ -756,7 +758,6 @@ export class HumanoidRenderer {
     this.uSky = {
       res: gl.getUniformLocation(this.skyProg, "uResolution"),
       lens: gl.getUniformLocation(this.skyProg, "uLens"),
-      mist: gl.getUniformLocation(this.skyProg, "uMist"),
     };
     this.uPbr = {
       vp: gl.getUniformLocation(this.pbrProg, "uVP"),
@@ -768,6 +769,9 @@ export class HumanoidRenderer {
       footR: gl.getUniformLocation(this.pbrProg, "uFootR"),
       shadowMap: gl.getUniformLocation(this.pbrProg, "uShadowMap"),
       hall: gl.getUniformLocation(this.pbrProg, "uHall"),
+      res: gl.getUniformLocation(this.pbrProg, "uResolution"),
+      lens: gl.getUniformLocation(this.pbrProg, "uLens"),
+      mist: gl.getUniformLocation(this.pbrProg, "uMist"),
     };
     this.uPost = {
       color: gl.getUniformLocation(this.postProg, "uColor"),
@@ -894,7 +898,7 @@ export class HumanoidRenderer {
   }
 
   // lens: how far the figure stands from the middle of the page, in half pages.
-  // mist: backdrop drawn over the foot of the figure, see SKY_FS. drawOver: draws last into the scene.
+  // mist: hides the foot of the figure, see uMist. drawOver: draws last into the scene.
   // pulse: brightness of the lines of light in the visor. time: moves the film grain, in seconds.
   render(bones, pulse, time, { eye: camPos, target: camTarget, fov: fovDeg, lens, mist }, drawOver) {
     const gl = this.gl;
@@ -932,7 +936,6 @@ export class HumanoidRenderer {
     gl.useProgram(this.skyProg);
     gl.uniform2f(this.uSky.res, this.w, this.h);
     gl.uniform2fv(this.uSky.lens, lens);
-    gl.uniform3f(this.uSky.mist, 0, 0, 0);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -942,6 +945,9 @@ export class HumanoidRenderer {
     gl.uniformMatrix4fv(this.uPbr.lightVP, false, this.lightVP);
     gl.uniform3fv(this.uPbr.camPos, camPos);
     gl.uniform1f(this.uPbr.pulse, pulse);
+    gl.uniform2f(this.uPbr.res, this.w, this.h);
+    gl.uniform2fv(this.uPbr.lens, lens);
+    gl.uniform4f(this.uPbr.mist, ...mist, Math.hypot(...camPos.map((v, i) => v - camTarget[i])) - 0.15);
     gl.uniform2f(this.uPbr.footL, bones[21 * 16 + 12], bones[21 * 16 + 14]);
     gl.uniform2f(this.uPbr.footR, bones[26 * 16 + 12], bones[26 * 16 + 14]);
     gl.activeTexture(gl.TEXTURE0);
@@ -992,16 +998,8 @@ export class HumanoidRenderer {
     gl.uniform1f(this.uPbr.mirror, 1.0);
     drawFigure();
 
-    // 2d. Mist over the foot of the figure, then the menu words
+    // 2d. The menu words
     gl.bindVertexArray(this.emptyVao);
-    if (mist[2] > 0) {
-      gl.disable(gl.DEPTH_TEST);
-      gl.enable(gl.BLEND);
-      gl.useProgram(this.skyProg);
-      gl.uniform3fv(this.uSky.mist, mist);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.disable(gl.BLEND);
-    }
     drawOver();
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo);

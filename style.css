@@ -194,18 +194,18 @@ button {
   transition: opacity 200ms ease, transform 200ms ease;
 }
 
-.spec.is-open .spec-body,
-.spec.is-open .spec-metrics,
-.spec.is-open .spec-close {
+.spec.is-shown .spec-body,
+.spec.is-shown .spec-metrics,
+.spec.is-shown .spec-close {
   opacity: 1;
   transform: none;
   transition-duration: 620ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.spec.is-open .spec-body { transition-delay: 200ms; }
-.spec.is-open .spec-metrics { transition-delay: 290ms; }
-.spec.is-open .spec-close { transition-delay: 380ms; }
+.spec.is-shown .spec-body { transition-delay: 200ms; }
+.spec.is-shown .spec-metrics { transition-delay: 290ms; }
+.spec.is-shown .spec-close { transition-delay: 380ms; }
 
 .spec-body {
   margin: 0.7em 0 0;

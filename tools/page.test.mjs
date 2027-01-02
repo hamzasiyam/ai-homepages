@@ -125,6 +125,7 @@ async function openPage({ bustOnly, width = 1536, height = 730, search = "", sta
   const rails = [new Element(page), new Element(page)];
   rails[0].box = { left: 100, top: width < 0.9 * height ? 0.8 * height : 120, width: 160, height: 448 };
   byId["spec-title"].box = { left: 1000, top: 180, width: 300, height: 90 };
+  byId.spec.getBoundingClientRect = () => (byId.spec.classList.contains("is-left") ? { left: 69, right: 500 } : { left: width - 500, right: width - 69 });
   byId.scene.getContext = () => gl;
 
   let next = null, now = performance.now();
@@ -177,11 +178,13 @@ async function openPage({ bustOnly, width = 1536, height = 730, search = "", sta
         fn(now);
       }
     },
-    // What the scene was last told: the way the head faces, the camera, and the place or state of plate i.
+    // What the scene was last told: the way the head faces, the camera, and the place or state of the i-th thing that
+    // words.js drew. That is plate i, except where some are gone.
     face: () => gl.last("bufferSubData", "UNIFORM_BUFFER")[1].slice(7 * 16 + 8, 7 * 16 + 11),
     eye: () => gl.last("uniform3fv", "uCamPos")[0],
     share: () => byId.scene.width / width, // of the full resolution
-    plate: (i, what = "uWord") => gl.calls.filter((c) => c[1] === what).slice(-LABELS.length)[i].slice(2),
+    plate: (i, what = "uWord") => gl.calls.slice(gl.calls.findLastIndex((c) => c[1] === "uPage")).filter((c) => c[1] === what)[i]?.slice(2),
+    hasText: () => byId.spec.classList.contains("is-shown"), // the hand has the plate, and the text appears
   });
 }
 
@@ -337,16 +340,13 @@ describe("HumanoidRenderer", () => {
     assert.deepEqual(order.slice(-3), ["drawElements", "words", "blitFramebuffer"]);
     const textures = gl.calls.slice(0, gl.calls.findIndex((c) => c[0] === "words")).filter((c) => /Texture$/.test(c[0]));
     assert.deepEqual(textures.slice(-2), [["activeTexture", "TEXTURE1"], ["bindTexture", "TEXTURE_CUBE_MAP", r.hall]], "the plates mirror it");
-    assert.equal(gl.of("drawArrays").length, 3); // backdrop, bright parts and finish, no mist
+    assert.equal(gl.of("drawArrays").length, 3); // backdrop, bright parts and finish
   });
 
-  it("adds the mist only where a page asks for it", () => {
+  it("hides the foot of the figure in mist, and not the hands that come forward", () => {
     const gl = fakeGl(), r = make(gl, 8, 0);
-    r.ensureSize(390, 844);
-    gl.calls.length = 0;
     draw(r, { ...view, mist: [0.1, 0.5, 1] });
-    assert.equal(gl.of("drawArrays").length, 4);
-    near(gl.last("uniform3fv", "uMist")[0], [0.1, 0.5, 1]);
+    near(gl.last("uniform4f", "uMist"), [0.1, 0.5, 1, Math.hypot(0.5, 3) - 0.15]);
   });
 
   it("leaves out the reflection in the floor only where all of it is below the page", () => {
@@ -372,7 +372,7 @@ describe("Words", () => {
     globalThis.document = { createElement: () => canvas };
     return { gl, canvas, ctx: canvas.getContext(), words: new Words(gl, texts, ["400", "Michroma", 0.125], Words.start(gl)) };
   };
-  const pose = (more) => ({ left: true, x: 300, y: 200, em: 14, half: [8.45, 1.975], turn: 0, rise: 0, glass: 0, fly: 0, ...more });
+  const pose = (more) => ({ text: 0, far: 0.8, left: true, x: 300, y: 200, em: 14, half: [8.45, 1.975], turn: 0, rise: 0, glass: 0, fly: 0, ...more });
 
   it("draws every text in the given font and spacing, also after the canvas got its size", () => {
     const { words, ctx } = make(["ab", "abc"]);
@@ -416,13 +416,18 @@ describe("Words", () => {
   it("tells the shader the state of each plate, skips one that is gone, and leaves blending off", () => {
     const { gl, words } = make(["a", "b", "c"]);
     gl.calls.length = 0;
-    words.draw([800, 600], [400, 300, 900], new Float32Array(16), [pose({ rise: 1, glass: 1 }), pose({ rise: -1 }), pose({ left: false, rise: -0.5 })]);
+    const proj = mat4Perspective(new Float32Array(16), 0.5, 1, 0.08, 40);
+    words.draw([800, 600], [400, 300, 900], new Float32Array(16), proj, [pose({ rise: 1, glass: 1 }), pose({ rise: -1 }), pose({ text: 2, left: false, rise: -0.5 })]);
     assert.equal(gl.of("drawArrays").length, 2);
     const [near1, half2] = gl.of("uniform4f").filter((c) => c[0] === "uState").map((c) => c.slice(1));
     near(near1, [1, 0, 1, 0.78]); // black, still a plate, robot to the right, over the wall
     near(half2, [0, 0, -1, 0]);
     assert.deepEqual(gl.of("uniform1f").filter((c) => c[0] === "uShow").map((c) => c[1]), [1, 0.5]);
-    assert.deepEqual(gl.calls.at(-1), ["disable", "BLEND"]);
+    assert.deepEqual(gl.of("uniform4fv").filter((c) => c[0] === "uCell").map((c) => c[1]), [words.cells[0], words.cells[2]]);
+    // As deep in the scene as a point 0.8 m away, so that a hand can be in front of it or behind it
+    const [slope, offset] = gl.last("uniform2f", "uDepth");
+    near(slope + offset, (proj[10] * -0.8 + proj[14]) / 0.8);
+    assert.deepEqual(gl.calls.slice(-2), [["disable", "BLEND"], ["depthMask", true]]);
   });
 });
 
@@ -514,24 +519,54 @@ describe("menu", () => {
     near(page.plate(1, "uHalf")[0], [160 / 36 / 2, 48 / 36 / 2]); // the size of its HTML label
   });
 
-  it("opens on a click: the menu rests, Back has the focus, and the word lands on its title", async () => {
+  it("opens on a click: the menu rests, Back has the focus, a hand takes the plate, and its word lands on the title", async () => {
     const page = await openPage();
     page.run(60);
     near(page.plate(4), [1536 - 180, 365, 36], 0.01); // where its HTML text stands
     page.words[4].fire("click", { detail: 1 });
     assert.ok(page.isOpen() && !page.byId.spec.inert && page.rails.every((r) => r.inert));
     assert.equal(page.focused, page.byId["spec-close"]);
-    page.run(240);
-    near(page.plate(0), [1000 + (8 * 0.75 + 7 * 0.1) * 60 / 2, 225, 60], 0.01); // the only word left: left edge and middle of the title
-    near(page.plate(0, "uState"), [0, 1, -1, 0], 0.01); // without its plate, which comes back white
+    page.run(20);
+    assert.ok(!page.hasText(), "the text comes before the hand has the plate");
+    page.run(220);
+    assert.ok(page.hasText());
+    const [x, , size] = page.plate(0); // the plate in the hand, between the robot and the text, white
+    assert.ok(x > 768 - 0.44 * 768 + 100 && x < 1036 - 100 && size > 30 && size < 40, `plate at ${x}, size ${size}`);
+    near(page.plate(0, "uState"), [0, 0, -1, 0], 0.01);
+    near(page.plate(1), [1000 + (8 * 0.75 + 7 * 0.1) * 60 / 2, 225, 60], 0.01); // the word alone: left edge and middle of the title
+    near(page.plate(1, "uState")[1], 1);
+    assert.equal(page.plate(2), undefined, "the other plates are gone");
   });
 
-  it("moves the robot away from the text, and back to the middle", async () => {
+  it("hangs the plate back on its place, lets go, and only then takes the next one on that side", async () => {
+    const page = await openPage(), wall = [180, 365 - 200, 36];
+    page.words[0].fire("click", { detail: 1 });
+    page.run(120);
+    const off = () => Math.hypot(...page.plate(0).slice(0, 2).map((v, k) => v - wall[k]));
+    const far = off();
+    page.win.fire("keydown", { key: "Escape" });
+    page.words[1].fire("click", { detail: 1 });
+    page.run(20);
+    assert.ok(far > 200 && off() < far && !page.hasText(), `${far} px from its place, then ${off()}`);
+    page.run(200);
+    assert.ok(page.hasText());
+    page.win.fire("keydown", { key: "Escape" });
+    page.run(200);
+    near(page.plate(0), wall, 0.01);
+    near(page.plate(1), [180, 365, 36], 0.01);
+    near(page.plate(0, "uState"), [0, 0, 1, 0], 0.01);
+    page.words[0].fire("click", { detail: 1 });
+    page.run(5);
+    near(page.plate(0), wall, 0.5); // it waits there for the hand
+  });
+
+  it("moves the robot away from the text once it has the plate, and back to the middle", async () => {
     const page = await openPage();
-    const aside = (run) => { run(); page.run(240); return page.gl.last("uniform2fv", "uLens")[0][0]; };
-    near(aside(() => page.words[1].fire("click", { detail: 1 })), 0.36, 0.01);
-    near(aside(() => page.words[5].fire("click", { detail: 1 })), -0.36, 0.01);
-    near(aside(() => page.win.fire("keydown", { key: "Escape" })), 0, 0.01);
+    const aside = (run, frames) => { run(); page.run(frames); return page.gl.last("uniform2fv", "uLens")[0][0]; };
+    near(aside(() => page.words[1].fire("click", { detail: 1 }), 20), 0);
+    near(aside(() => {}, 240), 0.44, 0.01);
+    near(aside(() => page.words[5].fire("click", { detail: 1 }), 240), -0.44, 0.01);
+    near(aside(() => page.win.fire("keydown", { key: "Escape" }), 240), 0, 0.01);
   });
 
   it("closes by Back, by Escape and by a click beside the text", async () => {
@@ -617,28 +652,50 @@ describe("camera", () => {
     near(yaw() - start, 0.75, 0.01);
   });
 
+  it("turns to the front for an open text, where the hands reach the plates, and lets it turn only a little", async () => {
+    const page = await openPage({ bustOnly: false });
+    const turn = (way) => {
+      page.byId.scene.fire("pointerdown", { clientX: 700, clientY: 300 });
+      page.win.fire("pointermove", { clientX: 700 - way / 0.0075, clientY: 300 });
+      page.win.fire("pointerup");
+    };
+    const at = () => { page.run(240); const [x, , z] = page.eye(); return [Math.atan2(x, z), distance(page.eye())]; };
+    turn(2 * Math.PI + 3);
+    page.win.fire("keydown", { key: "Escape" });
+    for (let i = 0; i < 3; i++) page.byId.scene.fire("wheel", { deltaY: 300 });
+    page.words[4].fire("click", { detail: 1 });
+    near(at(), [0.42 + 0.055 + 0.25, 1.1], 0.01);
+    turn(-3);
+    near(at()[0], 0.42 + 0.055 - 0.25, 0.01);
+    assert.ok(page.hasText());
+  });
+
   it("zooms with two fingers without turning, and orbits on with the one that stays", async () => {
     const page = await openPage({ bustOnly: false });
     const finger = (pointerId) => (type, clientX) => (type === "down" ? page.byId.scene : page.win).fire(`pointer${type}`, { pointerId, clientX, clientY: 300, isPrimary: pointerId === 1 });
     const [one, two, three] = [1, 2, 3].map(finger);
     const at = () => { page.run(240); const eye = page.eye(); return [Math.atan2(eye[0], eye[2]), distance(eye)]; };
     const [yaw] = at();
+    one("down", 600);
+    two("down", 700);
+    near(at(), [yaw, 1.1], 0.01);
+    one("move", 500);
+    near(at(), [yaw, 0.55], 0.01); // twice as far apart, half as far away
+    three("down", 0);
+    three("move", 900);
+    near(at(), [yaw, 0.55], 0.01);
+    one("up", 500);
+    two("move", 600);
+    near(at(), [yaw + 0.75, 0.55], 0.01);
+    two("up", 600);
+    page.win.fire("pointermove", { pointerId: 2, clientX: 100, clientY: 300 });
+    near(at()[0], yaw + 0.75, 0.01);
     page.words[1].fire("click", { detail: 1 });
     one("down", 600);
     two("down", 700);
-    near(at(), [yaw - 0.055, 1.1], 0.01); // the open text on the left turns it a little
-    one("move", 500);
-    near(at(), [yaw - 0.055, 0.55], 0.01); // twice as far apart, half as far away
-    three("down", 0);
-    three("move", 900);
-    near(at(), [yaw - 0.055, 0.55], 0.01);
-    one("up", 500);
-    two("move", 600);
-    near(at(), [yaw - 0.055 + 0.75, 0.55], 0.01);
-    two("up", 600);
+    one("up", 600);
+    two("up", 700);
     assert.ok(page.isOpen(), "a pinch is not a click beside the text");
-    page.win.fire("pointermove", { pointerId: 2, clientX: 100, clientY: 300 });
-    near(at()[0], yaw - 0.055 + 0.75, 0.01);
   });
 
   it("lets the robot look at the first finger, not at the second", async () => {
@@ -694,16 +751,16 @@ describe("camera", () => {
     const narrow = await openPage({ width: 1000, height: 1000 });
     narrow.run(1);
     near(distance(narrow.eye()), 1.1 * 1.9, 0.01);
-    assert.equal(narrow.gl.of("uniform3fv").filter((c) => c[0] === "uMist").length, 0);
+    assert.equal(narrow.gl.last("uniform4f", "uMist")[2], 0);
     const edge = await openPage({ width: 900, height: 1000 });
     edge.run(1);
-    assert.equal(edge.gl.last("uniform3fv", "uMist")[0][2], 1); // style.css has the tall page from here on
+    assert.equal(edge.gl.last("uniform4f", "uMist")[2], 1); // style.css has the tall page from here on
     const tall = await openPage({ width: 390, height: 844 });
     tall.run(1);
-    assert.equal(tall.gl.last("uniform3fv", "uMist")[0][2], 1);
+    assert.equal(tall.gl.last("uniform4f", "uMist")[2], 1);
     tall.words[0].fire("click", { detail: 1 });
     tall.run(240);
-    near(tall.gl.last("uniform3fv", "uMist")[0], [0.02, 0.36, 1], 1e-3); // under the robot, behind the text
+    near(tall.gl.last("uniform4f", "uMist"), [0.02, 0.36, 1], 1e-3); // under the robot, behind the text
   });
 });
 

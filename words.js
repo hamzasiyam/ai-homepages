@@ -23,6 +23,7 @@ const VS = `${WORD}
 uniform vec2 uPage;  // px: size of the page
 uniform vec3 uEye;   // px: the viewer over the page, and the distance to it
 uniform vec3 uWord;  // px: middle of the plate, size of one em
+uniform vec2 uDepth; // turns the distance of a point into its depth, so that fingers can close around a plate
 out vec2 vP;         // em: a place on the plane of the faces
 flat out vec3 vEye;  // em: the viewer
 void main() {
@@ -33,7 +34,7 @@ void main() {
   vec2 q = turn * vec2(vP.x, uState.w + body().x);
   float w = 1.0 - q.y / eye.z; // the nearer end looks larger
   vec2 s = uWord.xy + vec2(uWord.z, -uWord.z) * (eye.xy + (vec2(q.x, vP.y) - eye.xy) / w);
-  gl_Position = vec4((s / uPage * 2.0 - 1.0) * vec2(w, -w), 0.0, w);
+  gl_Position = vec4((s / uPage * 2.0 - 1.0) * vec2(w, -w), uDepth.x * w + uDepth.y, w);
 }`;
 
 const FS = `${WORD}
@@ -220,18 +221,21 @@ export class Words {
     gl.uniform2f(u.uText, w / 2 / EM, row / 2 / EM);
   }
 
-  // page: [width, height] and eye: [x, y, distance] in px. view: the matrix of the camera.
-  // plates: one entry per text, with
+  // page: [width, height] and eye: [x, y, distance] in px. view, proj: the matrices of the camera.
+  // plates: a list of
+  //   text      number of the word
   //   x, y, em  middle and size in px
+  //   far       distance from the viewer in m: what is nearer covers the plate
   //   half      half the size of the plate in em
   //   turn      angle to the page in radians; above 0 its right end is further away
   //   left      it stands to the left of the robot
   //   rise      1 = pushed out to the viewer, 0 = at rest, -1 = gone
   //   glass     how far the black glass has spread: 0 = white lacquer, 1 = all black
   //   fly       1 = the letters alone, as the title
-  draw(page, eye, view, plates) {
+  draw(page, eye, view, proj, plates) {
     const { gl, u } = this;
-    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -241,17 +245,19 @@ export class Words {
     gl.uniform2fv(u.uPage, page);
     gl.uniform3fv(u.uEye, eye);
     gl.uniformMatrix4fv(u.uView, false, view);
-    plates.forEach((w, i) => {
+    plates.forEach((w) => {
       const show = Math.min(1, 1 + w.rise);
       if (show < 0.01) return;
       gl.uniform3f(u.uWord, w.x, w.y, w.em);
+      gl.uniform2f(u.uDepth, -proj[10], proj[14] / w.far);
       gl.uniform2f(u.uTurn, Math.cos(w.turn), Math.sin(w.turn));
       gl.uniform2fv(u.uHalf, w.half);
       gl.uniform4f(u.uState, w.glass, w.fly, w.left ? 1 : -1, 0.78 * Math.max(w.rise, 0));
-      gl.uniform4fv(u.uCell, this.cells[i]);
+      gl.uniform4fv(u.uCell, this.cells[w.text]);
       gl.uniform1f(u.uShow, show);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     });
     gl.disable(gl.BLEND);
+    gl.depthMask(true);
   }
 }

@@ -14,6 +14,7 @@ pub struct Engine {
     mesh: Mesh,
     rig: Rig,
     bone_flat: [f32; MAX_BONES * 16],
+    grips: [[f32; 5]; 2],
 }
 
 impl Engine {
@@ -22,6 +23,7 @@ impl Engine {
             let o = i * 16;
             self.bone_flat[o..o + 16].copy_from_slice(&mat.m);
         }
+        self.grips = [0, 1].map(|hand| self.rig.grip(hand));
     }
 }
 
@@ -33,6 +35,7 @@ pub extern "C" fn engine_create() -> *mut Engine {
         mesh,
         rig,
         bone_flat: [0.0; MAX_BONES * 16],
+        grips: [[0.0; 5]; 2],
     });
     eng.sync_exports();
     Box::into_raw(eng)
@@ -58,6 +61,20 @@ pub extern "C" fn engine_set_look(ptr: *mut Engine, x: f32, y: f32, z: f32) {
     if ptr.is_null() { return; }
     let eng = unsafe { &mut *ptr };
     eng.rig.set_look(math::Vec3::new(x, y, z));
+}
+
+/// Sends a hand to a plate of the menu, or lets go of it, see `Rig::set_grip`.
+#[no_mangle]
+pub extern "C" fn engine_set_grip(ptr: *mut Engine, hand: u32, on: u32, x: f32, y: f32, z: f32, yaw: f32, height: f32) {
+    if ptr.is_null() || hand > 1 { return; }
+    let eng = unsafe { &mut *ptr };
+    eng.rig.set_grip(hand as usize, on != 0, math::Vec3::new(x, y, z), yaw, height);
+}
+
+/// Five numbers for each hand, see `Rig::grip`.
+#[no_mangle]
+pub extern "C" fn engine_grips_ptr(ptr: *const Engine) -> *const f32 {
+    unsafe { (*ptr).grips.as_ptr() as *const f32 }
 }
 
 #[no_mangle]
@@ -175,6 +192,42 @@ mod tests {
                 let trace: f32 = [0, 1, 2, 4, 5, 6, 8, 9, 10].iter().map(|&k| a.m[k] * b.m[k]).sum();
                 let turn = ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees();
                 assert!(turn < 2.0, "bone {i} jumps {turn} degrees from item {from} to {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hand_takes_a_plate_without_a_jerk_also_when_it_is_called_back() {
+        // Turn from one frame to the next, as a vector in degrees.
+        let turn = |a: &math::Mat4, b: &math::Mat4| {
+            let r = |i: usize, j: usize| (0..3).map(|k| b.m[k * 4 + i] * a.m[k * 4 + j]).sum::<f32>();
+            let v = math::Vec3::new(r(2, 1) - r(1, 2), r(0, 2) - r(2, 0), r(1, 0) - r(0, 1)).scale(0.5);
+            if v.len() < 1e-9 { v } else { v.scale(v.len().min(1.0).asin().to_degrees() / v.len()) }
+        };
+        for hand in 0..2 {
+            let side = hand as f32 * 2.0 - 1.0;
+            for (right, up) in rig::TEST_PLATES {
+                for called_back in [6, 14, 20, 28, 36, 50, 200] {
+                    let (wall, held) = (rig::test_place(0.42, side * right, up, 0.25), rig::test_place(0.42, side * 0.22, -0.07, 0.28));
+                    let mut rig = Rig::new();
+                    rig.set_hover(hand as i32 * 3 + 1);
+                    rig.set_look(wall);
+                    for _ in 0..120 { rig.step(1.0 / 60.0); }
+                    let (mut before, mut pace) = (rig.bones, [math::Vec3::ZERO; anatomy::MAX_BONES]);
+                    for frame in 0..called_back + 150 {
+                        let on = frame < called_back;
+                        let carry = on && rig.grip(hand)[4] > 0.95;
+                        rig.set_grip(hand, on, if carry { held } else { wall }, 0.42 + side * if carry { 0.27 } else { -0.6 }, 0.034);
+                        rig.step(1.0 / 60.0);
+                        for (i, (a, b)) in before.iter().zip(&rig.bones).enumerate() {
+                            let now = turn(a, b);
+                            let jerk = now.sub(pace[i]).len();
+                            assert!(jerk < 4.5, "bone {i} changes pace by {jerk} degrees in frame {frame}, plate ({right}, {up}) of hand {hand}, called back after {called_back}");
+                            pace[i] = now;
+                        }
+                        before = rig.bones;
+                    }
+                }
             }
         }
     }

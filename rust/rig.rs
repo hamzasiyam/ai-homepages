@@ -10,7 +10,7 @@
 //!      each kneecap turns by half the knee flexion
 
 use crate::anatomy::*;
-use crate::math::{clamp, two_bone_ik, Mat4, Spring, Vec3};
+use crate::math::{clamp, smoothstep, two_bone_ik, Mat4, Spring, Vec3};
 
 /// Points to look at while each menu item is hovered, for the tests: beside the robot, then further
 /// round and lower or higher than its neck can follow, as after a full orbit of the camera.
@@ -36,6 +36,18 @@ pub const TEST_LOOKS: [[Vec3; 6]; 2] = [
     ],
 ];
 
+/// Where the plates of the menu hang in windows from square to very wide, for the tests: outward and up from the
+/// middle of the bust.
+#[cfg(test)]
+pub const TEST_PLATES: [(f32, f32); 6] = [(0.26, 0.135), (0.30, 0.0), (0.26, -0.12), (0.26, 0.31), (0.26, -0.30), (0.57, 0.13)];
+
+/// The place this far to the right, up and toward a viewer at this angle, like `place` in main.js.
+#[cfg(test)]
+pub fn test_place(yaw: f32, right: f32, up: f32, near: f32) -> Vec3 {
+    let (s, c) = yaw.sin_cos();
+    Vec3::new(s * near + c * right, 1.47 + up, c * near - s * right)
+}
+
 /// Subtle personality profile per menu item (curiosity head roll, poise gesture).
 const ITEM_ROLL: [f32; 6] = [-0.12, 0.06, -0.08, 0.12, -0.06, 0.09];
 const ITEM_ARM_LIFT: [f32; 6] = [0.14, 0.09, 0.04, 0.14, 0.09, 0.04];
@@ -53,6 +65,63 @@ fn thumb_base(side: f32, anchor: Vec3) -> Mat4 {
     let f = f0.sub(d.scale(f0.dot(d))).norm();
     let pos = Vec3::new(side * anchor.x, anchor.y, anchor.z);
     Mat4::from_basis(pos, f.scale(-side), d.scale(-1.0), f.cross(d).scale(side))
+}
+
+/// Where a hand holds a plate of the menu: between the tips of thumb and index finger, this far along the
+/// hand and out of the palm. The hand leans back from the plate, and its side with the thumb turns to the viewer.
+const PINCH_ALONG: f32 = 0.102;
+const PINCH_OUT: f32 = 0.079;
+const PINCH_LEAN: f32 = 0.35;
+const PINCH_TURN: f32 = 0.70;
+/// Gap between the open fingertips and the edges of the plate.
+const PINCH_OPEN: f32 = 0.016;
+/// Share of the way to a plate that a hand makes per second, and how fast that pace can change: a hand that is called
+/// back half way slows down first.
+const REACH_PACE: f32 = 2.4;
+const REACH_PUSH: f32 = 20.0;
+/// Direction of the elbow while the hand is at a plate: outward, up, forward. Lower, the arm would cut into the chest.
+const PINCH_ELBOW: [f32; 3] = [0.82, -0.57, 0.0];
+/// Angle from the way the chest faces to a plate that its hand holds. (1.41: what the waist adds to a turn of the chest.)
+const PINCH_OPEN_CHEST: f32 = 0.60;
+/// Pads of thumb and index finger: way from the last joint, radius, and bend of that joint by the one before it.
+const PAD: [(f32, f32, f32); 2] = [(0.018, 0.0078, 0.6), (0.014, 0.0070, 0.5)];
+/// Curl of the other three fingers meanwhile.
+const PINCH_CURL: [f32; 3] = [0.16, 0.24, 0.36];
+
+/// The way of one hand to a plate of the menu and back, see `Rig::set_grip`.
+struct Grip {
+    on: bool,
+    /// Middle between the two fingertips, then the way the plate faces (yaw): where it should be, and where it is.
+    goal: [f32; 4],
+    at: [Spring; 4],
+    height: f32,
+    /// Share of the way from the pose without a plate to the plate, and its change per second.
+    reach: f32,
+    pace: f32,
+    /// 0 = thumb and index finger are apart, 1 = they hold the plate.
+    close: Spring,
+    /// What the springs of `at` and `close` follow: softened, so that every joint starts gently.
+    soft: [f32; 5],
+}
+
+/// Bends a finger of the plane (along the hand, out of the palm) until the pad of its tip is at `to`: the
+/// angle of its first bone from the hand, and the bend of its middle joint. The last joint bends by `share` of that.
+/// `way`: 1 = it curls out of the palm like a finger, -1 = back toward the hand like the thumb against it.
+fn bend_to(f: &Finger, base: (f32, f32), pad: f32, share: f32, way: f32, to: (f32, f32)) -> (f32, f32) {
+    let (x, y) = (to.0 - base.0, to.1 - base.1);
+    let tip = |q: f32| {
+        let (s1, c1) = q.sin_cos();
+        let (s2, c2) = (q * (1.0 + share)).sin_cos();
+        (f.len[0] + f.len[1] * c1 + pad * c2, f.len[1] * s1 + pad * s2)
+    };
+    let (mut lo, mut hi) = (0.0f32, 2.2f32);
+    for _ in 0..16 {
+        let q = 0.5 * (lo + hi);
+        let t = tip(q);
+        if t.0.hypot(t.1) > x.hypot(y) { lo = q } else { hi = q }
+    }
+    let t = tip(lo);
+    (y.atan2(x) - way * t.1.atan2(t.0), lo)
 }
 
 pub struct Rig {
@@ -117,6 +186,7 @@ pub struct Rig {
     focus_y: Spring,
     focus_z: Spring,
     hover_elapsed: f32,
+    grips: [Grip; 2],
 }
 
 impl Rig {
@@ -194,6 +264,16 @@ impl Rig {
             focus_y: Spring::new(1.62, 14.0, 0.90),
             focus_z: Spring::new(2.2, 14.0, 0.90),
             hover_elapsed: 0.0,
+            grips: [(); 2].map(|_| Grip {
+                on: false,
+                goal: [0.0; 4],
+                at: [Spring::new(0.0, 16.0, 1.0); 4],
+                height: 0.04,
+                reach: 0.0,
+                pace: 0.0,
+                close: Spring::new(0.0, 30.0, 1.0),
+                soft: [0.0; 5],
+            }),
         };
         rig.step(0.016);
         rig
@@ -212,6 +292,34 @@ impl Rig {
         if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() {
             self.look = p;
         }
+    }
+
+    /// Sends a hand (0 = left on the page, 1 = right) to a plate of this height, to take it between two fingers.
+    /// `on` = false: it brings the plate to this place, lets go of it there, and leaves. `at` is the place between the
+    /// fingertips, `yaw` the way the plate faces.
+    pub fn set_grip(&mut self, hand: usize, on: bool, at: Vec3, yaw: f32, height: f32) {
+        let (g, goal) = (&mut self.grips[hand], [at.x, at.y, at.z, yaw]);
+        if !goal.iter().chain([&height]).all(|v| v.is_finite()) { return; }
+        if g.reach == 0.0 {
+            for (s, v) in g.at.iter_mut().zip(goal) { s.value = v; s.vel = 0.0; }
+            g.soft[..4].copy_from_slice(&goal);
+        }
+        g.on = on;
+        g.goal = goal;
+        g.height = height;
+    }
+
+    /// Where a hand holds its plate: the place between the fingertips, the way the plate faces, and how far
+    /// the fingers have closed.
+    pub fn grip(&self, hand: usize) -> [f32; 5] {
+        let (g, f) = (&self.grips[hand], self.pinch_point(hand));
+        [f.x, f.y, f.z, g.at[3].value, g.close.value]
+    }
+
+    fn pinch_point(&self, hand: usize) -> Vec3 {
+        let side = hand as f32 * 2.0 - 1.0;
+        self.bones[[B_HAND_L, B_HAND_R][hand] as usize]
+            .transform_point(Vec3::new(-side * PINCH_OUT, -PINCH_ALONG, FINGERS[1].anchor.z))
     }
 
     pub fn step(&mut self, raw_dt: f32) {
@@ -240,7 +348,12 @@ impl Rig {
         let hover_amt = if hovering { 1.0 } else { 0.0 };
 
         // --- Distribute kinematics across the chain: gaze -> head -> neck -> thorax -> abdomen ---
-        let t_yaw = clamp(total_yaw * 0.30, -0.34, 0.34);
+        let mut t_yaw = clamp(total_yaw * 0.30, -0.34, 0.34);
+        // A hand with a plate opens the chest: turned until the plate is in front of its own shoulder, not of the chest.
+        for (k, g) in self.grips.iter().enumerate() {
+            let (side, to) = (k as f32 * 2.0 - 1.0, g.at[0].value.atan2(g.at[2].value));
+            t_yaw += (clamp((to - side * PINCH_OPEN_CHEST) / 1.41, -0.34, 0.34) - t_yaw) * smoothstep(0.0, 0.88, g.reach);
+        }
         let t_pitch = clamp(total_pitch * 0.16, -0.10, 0.12) + breath * 0.022;
         let t_roll = clamp(-total_yaw * 0.08, -0.09, 0.09);
 
@@ -417,34 +530,101 @@ impl Rig {
                 .mul(Mat4::euler_yxz(scap_yaw, 0.0, -side * clav_lift));
             b[b_cl as usize] = clav_m;
 
-            let up_m = clav_m
-                .mul(Mat4::translate(Vec3::new(side * SHOULDER_FROM_CLAV_X, SHOULDER_FROM_CLAV_Y, SHOULDER_FROM_CLAV_Z)))
-                .mul(Mat4::euler_yxz(side * 0.12, ap, ar));
-            b[b_up as usize] = up_m;
-
-            let fo_m = up_m
-                .mul(Mat4::translate(Vec3::new(0.0, -UPPER_ARM_LEN, 0.0)))
-                .mul(Mat4::rot_x(-el));
-            b[b_fo as usize] = fo_m;
-
+            let joint = clav_m.mul(Mat4::translate(Vec3::new(side * SHOULDER_FROM_CLAV_X, SHOULDER_FROM_CLAV_Y, SHOULDER_FROM_CLAV_Z)));
             let wrist_yaw = self.wrist_yaw[k].step(if is_near { -side * (0.24 + 0.06 * tier) } else { 0.0 }, dt);
-            let ha_m = fo_m
-                .mul(Mat4::translate(Vec3::new(0.0, -FOREARM_LEN, 0.0)))
-                .mul(Mat4::euler_yxz(wrist_yaw, wr, -side * 0.10));
+            let mut up_m = joint.mul(Mat4::euler_yxz(side * 0.12, ap, ar));
+            let mut elbow = el;
+            let mut wrist = Mat4::translate(Vec3::new(0.0, -FOREARM_LEN, 0.0)).mul(Mat4::euler_yxz(wrist_yaw, wr, -side * 0.10));
+
+            // A hand on its way to a plate: first the arm swings up to a place behind it, then the open fingers
+            // come around its edges, and close.
+            let g = &mut self.grips[k];
+            let off = (0..3).map(|i| (g.at[i].value - g.goal[i]).powi(2)).sum::<f32>().sqrt();
+            let there = g.close.value > 0.5 || g.reach > 0.82 && off < 0.006;
+            let hold = if g.on { there } else { g.close.value > 0.95 && off > 0.012 };
+            g.soft[4] += (hold as u32 as f32 - g.soft[4]) * (1.0 - (-30.0 * dt).exp());
+            let close = g.close.step(g.soft[4], dt);
+            let pace = if g.on || close > 0.1 { REACH_PACE } else { -REACH_PACE };
+            g.pace += clamp(pace - g.pace, -REACH_PUSH * dt, REACH_PUSH * dt);
+            g.reach = clamp(g.reach + g.pace * dt, 0.0, 1.0);
+            if g.reach == 0.0 { g.pace = 0.0; }
+            let reach = g.reach;
+            let [px, py, pz, yaw] = [0, 1, 2, 3].map(|i| {
+                g.soft[i] += (g.goal[i] - g.soft[i]) * (1.0 - (-22.0 * dt).exp());
+                g.at[i].step(g.soft[i], dt)
+            });
+            let swing = smoothstep(0.0, 0.88, reach);
+            if swing > 0.0 {
+                let (face, right) = (Vec3::new(yaw.sin(), 0.0, yaw.cos()), Vec3::new(yaw.cos(), 0.0, -yaw.sin()));
+                let tips = face.scale(PINCH_TURN.cos()).add(right.scale(side * PINCH_TURN.sin()));
+                let along = Vec3::Y.scale(PINCH_LEAN.cos()).add(tips.scale(PINCH_LEAN.sin()));
+                let out = tips.scale(PINCH_LEAN.cos()).sub(Vec3::Y.scale(PINCH_LEAN.sin()));
+                let (x, y) = (out.scale(-side), along.scale(-1.0));
+                let z = x.cross(y);
+                let hand = Vec3::new(px, py, pz)
+                    .sub(tips.scale(0.06 * (1.0 - smoothstep(0.70, 1.0, reach))))
+                    .sub(along.scale(PINCH_ALONG))
+                    .sub(out.scale(PINCH_OUT))
+                    .sub(z.scale(FINGERS[1].anchor.z));
+                let from = joint.transform_point(Vec3::ZERO);
+                // Close to its full length the arm gives way softly: an elbow that locks would snap open again.
+                let (way, full, soft) = (hand.sub(from), UPPER_ARM_LEN + FOREARM_LEN, 0.05);
+                let (len, near) = (way.len(), full - soft);
+                let hand = if len > near { from.add(way.scale((full - soft * ((near - len) / soft).exp()) / len)) } else { hand };
+                let chest = |v: Vec3| thorax_m.transform_point(v).sub(thorax_m.transform_point(Vec3::ZERO));
+                let pole = chest(Vec3::new(side * PINCH_ELBOW[0], PINCH_ELBOW[1], PINCH_ELBOW[2]));
+                let (mid, hand) = two_bone_ik(from, hand, UPPER_ARM_LEN, FOREARM_LEN, pole);
+                let (upper, fore) = (mid.sub(from).norm(), hand.sub(mid).norm());
+                let bend = upper.dot(fore).min(1.0).acos();
+                let (up, fwd) = (upper.scale(-1.0), fore.sub(upper.scale(upper.dot(fore))).norm());
+                let held = Mat4::from_basis(from, up.cross(fwd), up, fwd);
+                let fo_m = held.mul(Mat4::translate(Vec3::new(0.0, -UPPER_ARM_LEN, 0.0))).mul(Mat4::rot_x(-bend));
+                up_m = up_m.blend(held, swing);
+                elbow += (bend - elbow) * swing;
+                wrist = wrist.blend(fo_m.inverse().mul(Mat4::from_basis(hand, x, y, z)), swing);
+            }
+            b[b_up as usize] = up_m;
+            let fo_m = up_m.mul(Mat4::translate(Vec3::new(0.0, -UPPER_ARM_LEN, 0.0))).mul(Mat4::rot_x(-elbow));
+            b[b_fo as usize] = fo_m;
+            let ha_m = fo_m.mul(wrist);
             b[b_ha as usize] = ha_m;
 
             // Each chain flexes about its local z, toward the palm (-side x).
             for (fi, f) in FINGERS.iter().enumerate() {
-                let (mut chain, split) = if fi == 0 {
-                    (ha_m.mul(thumb_base(side, f.anchor)), THUMB_SPLIT)
+                let split = if fi == 0 { THUMB_SPLIT } else { FINGER_SPLIT };
+                let mut bends = split.map(|s| fc[fi] * s);
+                let mut chain = if fi == 0 {
+                    thumb_base(side, f.anchor)
                 } else {
-                    (ha_m.mul(Mat4::translate(f.anchor)).mul(Mat4::rot_x(-FINGER_SPREAD[fi] * spread)), FINGER_SPLIT)
+                    let fan = spread + if fi == 1 { -spread * swing } else { 0.0 };
+                    Mat4::translate(f.anchor).mul(Mat4::rot_x(-FINGER_SPREAD[fi] * fan))
                 };
+                let mut hold = [0.0; 3];
+                if fi < 2 {
+                    // The index finger goes over the plate, the thumb under it.
+                    let way = if fi == 0 { -1.0 } else { 1.0 };
+                    let h = way * (0.5 * g.height + PINCH_OPEN * (1.0 - close) + PAD[fi].1);
+                    let to = (PINCH_ALONG + h * PINCH_LEAN.cos(), PINCH_OUT - h * PINCH_LEAN.sin());
+                    let (first, mid) = bend_to(f, (-f.anchor.y, -f.anchor.x), PAD[fi].0, PAD[fi].2, way, to);
+                    hold = [first, mid, mid * PAD[fi].2];
+                    if fi == 0 {
+                        // The thumb turns round to face the finger.
+                        let (s, c) = first.sin_cos();
+                        let (d, flex) = (Vec3::new(-side * s, -c, 0.0), Vec3::new(side * c, -s, 0.0));
+                        let base = chain.transform_point(Vec3::ZERO);
+                        chain = chain.blend(Mat4::from_basis(base, flex.scale(-side), d.scale(-1.0), flex.cross(d).scale(side)), swing);
+                        hold[0] = 0.0;
+                    }
+                } else {
+                    for (h, s) in hold.iter_mut().zip(split) { *h = PINCH_CURL[fi - 2] * s; }
+                }
+                chain = ha_m.mul(chain);
                 for k in 0..3 {
+                    bends[k] += (hold[k] - bends[k]) * swing;
                     if k > 0 {
                         chain = chain.mul(Mat4::translate(Vec3::new(0.0, -f.len[k - 1], 0.0)));
                     }
-                    chain = chain.mul(Mat4::rot_z(-side * fc[fi] * split[k]));
+                    chain = chain.mul(Mat4::rot_z(-side * bends[k]));
                     b[(b_fg + 3 * fi as u32 + k as u32) as usize] = chain;
                 }
             }
